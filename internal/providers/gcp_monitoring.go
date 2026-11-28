@@ -52,6 +52,9 @@ func (GCPMonitoring) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, er
 	}
 	recentCount, err := countRequests(ctx, d, project, auth, paidService, now.Add(-10*time.Minute), now)
 	if err != nil {
+		if errors.Is(err, ErrExpiredAuth) {
+			d.FlushTokens()
+		}
 		return nil, err
 	}
 

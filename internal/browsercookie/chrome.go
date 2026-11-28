@@ -33,6 +33,7 @@ import (
 
 // Chrome is a reader for one Chromium profile.
 type Chrome struct {
+	base    string
 	profile string
 
 	mu  sync.Mutex
@@ -55,11 +56,20 @@ func NewChrome() (*Chrome, error) {
 	if _, err := os.Stat(base); err != nil {
 		return nil, fmt.Errorf("%w: no Chrome profile at %s", ErrUnavailable, base)
 	}
-	return &Chrome{profile: pickProfile(base)}, nil
+	return &Chrome{base: base, profile: pickProfile(base)}, nil
+}
+
+// activeProfile re-checks Local State so switching Chrome profiles does not
+// require restarting Gauge.
+func (c *Chrome) activeProfile() string {
+	if c.base != "" {
+		return pickProfile(c.base)
+	}
+	return c.profile
 }
 
 // Profile returns the directory name in use, e.g. "Default" or "Profile 1".
-func (c *Chrome) Profile() string { return filepath.Base(c.profile) }
+func (c *Chrome) Profile() string { return filepath.Base(c.activeProfile()) }
 
 // pickProfile honours Chrome's own last-used marker and falls back to Default.
 func pickProfile(base string) string {
@@ -109,8 +119,9 @@ func (c *Chrome) Header(domain string, allowed []string) (string, error) {
 		}
 	}
 
-	// Chrome stores the same name under several host keys. Duplicates make
-	// Google reject the whole header, so keep the most specific live entry.
+	// Chrome may store the same cookie name on both a parent domain (.google.com)
+	// and a more specific matching host. Keep the most specific live entry,
+	// breaking ties by newest update time.
 	best := make(map[string]cookieRow)
 	for _, row := range rows {
 		if allow != nil && !allow[row.name] {
@@ -119,7 +130,8 @@ func (c *Chrome) Header(domain string, allowed []string) (string, error) {
 		if Expired(row.expiry) {
 			continue
 		}
-		if cur, ok := best[row.name]; !ok || len(row.host) > len(cur.host) {
+		cur, ok := best[row.name]
+		if !ok || len(row.host) > len(cur.host) || (len(row.host) == len(cur.host) && row.updated > cur.updated) {
 			best[row.name] = row
 		}
 	}
@@ -151,16 +163,46 @@ func (c *Chrome) All(domain string) (string, error) {
 }
 
 type cookieRow struct {
-	host   string
-	name   string
-	value  string
-	enc    []byte
-	expiry int64
+	host    string
+	name    string
+	value   string
+	enc     []byte
+	expiry  int64
+	updated int64
+}
+
+// hostKeysFor returns the exact and parent domain host_keys that apply to
+// target per RFC 6265 (e.g. "colab.clients6.google.com" matches itself,
+// ".colab.clients6.google.com", ".clients6.google.com" and ".google.com",
+// never unrelated sibling subdomains like "chromewebstore.google.com").
+func hostKeysFor(target string) []string {
+	h := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(target)), ".")
+	if h == "" {
+		return nil
+	}
+	keys := []string{h, "." + h}
+	rest := h
+	for {
+		idx := strings.IndexByte(rest, '.')
+		if idx < 0 {
+			break
+		}
+		rest = rest[idx+1:]
+		if !strings.Contains(rest, ".") {
+			break
+		}
+		keys = append(keys, "."+rest)
+	}
+	return keys
 }
 
 // rows copies the cookie database (Chrome locks it while running) and reads it.
 func (c *Chrome) rows(domain string) ([]cookieRow, error) {
-	src := filepath.Join(c.profile, "Cookies")
+	keys := hostKeysFor(domain)
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("%w: empty domain", ErrUnavailable)
+	}
+	src := filepath.Join(c.activeProfile(), "Cookies")
 	if _, err := os.Stat(src); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
@@ -185,10 +227,14 @@ func (c *Chrome) rows(domain string) ([]cookieRow, error) {
 	}
 	defer db.Close()
 
-	like := "%." + strings.TrimPrefix(domain, ".")
-	q := `SELECT host_key, name, value, encrypted_value, expires_utc FROM cookies
-	      WHERE host_key = ? OR host_key LIKE ?`
-	rows, err := db.Query(q, "."+strings.TrimPrefix(domain, "."), like)
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		args[i] = k
+	}
+	q := `SELECT host_key, name, value, encrypted_value, expires_utc, last_update_utc FROM cookies
+	      WHERE host_key IN (` + placeholders + `)`
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +243,7 @@ func (c *Chrome) rows(domain string) ([]cookieRow, error) {
 	var out []cookieRow
 	for rows.Next() {
 		var r cookieRow
-		if err := rows.Scan(&r.host, &r.name, &r.value, &r.enc, &r.expiry); err != nil {
+		if err := rows.Scan(&r.host, &r.name, &r.value, &r.enc, &r.expiry, &r.updated); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

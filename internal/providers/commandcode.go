@@ -32,37 +32,51 @@ func (CommandCode) Title() string           { return "Command Code" }
 func (CommandCode) Interval() time.Duration { return 5 * time.Minute }
 
 func (CommandCode) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error) {
-	var out []model.Snapshot
-	var firstErr error
+	var (
+		out      []model.Snapshot
+		stale    []model.Snapshot
+		firstErr error
+		realErr  error
+	)
 	for _, slot := range InstanceSlots(ctx, d, "commandcode_api_key") {
 		key, user, from := commandCodeKey(ctx, d, slot)
 		if key == "" {
-			if slot == 1 {
+			if slot == 1 && firstErr == nil {
 				firstErr = fmt.Errorf("%w: sign in with the Command Code CLI or paste an API key", ErrNotConfigured)
 			}
 			continue
 		}
 		body, err := getBearerJSON(ctx, d, d.SettingDefault(ctx, "commandcode_endpoint", commandCodeCreditsURL), key)
 		if err != nil {
-			if slot == 1 {
-				firstErr = keySourceHint(err, from, "paste a current API key in settings or sign in again with the Command Code CLI")
+			err = keySourceHint(err, from, "paste a current API key in settings or sign in again with the Command Code CLI")
+			if realErr == nil {
+				realErr = err
 			}
+			d.Log.Printf("commandcode: slot %d: %v", slot, err)
+			stale = append(stale, d.staleProviderSlot(ctx, "commandcode", slot, staleStatus(err))...)
 			continue
 		}
 		snaps, err := parseCommandCode(body)
 		if err != nil {
-			if slot == 1 {
-				firstErr = err
+			if realErr == nil {
+				realErr = err
 			}
+			d.Log.Printf("commandcode: slot %d: %v", slot, err)
+			stale = append(stale, d.staleProviderSlot(ctx, "commandcode", slot, staleStatus(err))...)
 			continue
 		}
 		stampInstance(ctx, d, snaps, "commandcode", slot, user)
 		out = append(out, snaps...)
 	}
-	if len(out) == 0 && firstErr != nil {
-		return nil, firstErr
+	if len(out) == 0 {
+		if realErr != nil {
+			return nil, realErr
+		}
+		if firstErr != nil {
+			return nil, firstErr
+		}
 	}
-	return out, nil
+	return append(out, stale...), nil
 }
 
 // commandCodeKey prefers a pasted key, then the Command Code CLI's own
@@ -232,6 +246,8 @@ func getBearerJSON(ctx context.Context, d *Deps, url, key string) ([]byte, error
 		return body, nil
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrExpiredAuth, resp.StatusCode, snippet(body))
+	case http.StatusTooManyRequests:
+		return nil, fmt.Errorf("%w: HTTP 429: %s", ErrRateLimited, snippet(body))
 	default:
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet(body))
 	}

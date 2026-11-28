@@ -291,6 +291,7 @@
           oauth: Boolean(acc && acc.oauth),
           duplicateOf: (acc && acc.duplicate_of) || 0,
           ideEmail: (acc && acc.ide_email) || '',
+          ideUp: Boolean(acc && acc.ide_up),
           signInEmail: (acc && acc.sign_in_email) || '',
           authExpired: Boolean(acc && acc.auth_expired),
         };
@@ -305,11 +306,12 @@
           oauth: Boolean(acc.oauth),
           duplicateOf: acc.duplicate_of || 0,
           ideEmail: acc.ide_email || '',
+          ideUp: Boolean(acc.ide_up),
           signInEmail: acc.sign_in_email || '',
           authExpired: Boolean(acc.auth_expired),
         };
       }
-      return { slot, name: '', email: '', tier: '', signedIn: false, oauth: false, duplicateOf: 0, ideEmail: '', signInEmail: '' };
+      return { slot, name: '', email: '', tier: '', signedIn: false, oauth: false, duplicateOf: 0, ideEmail: '', ideUp: false, signInEmail: '' };
     }
 
     function accountInitial(acc) {
@@ -1268,7 +1270,10 @@
       } else if (slot1 && acc.ideEmail && email && !sameEmail(acc.ideEmail, email)) {
         help = `Not the IDE's account (${acc.ideEmail}). Used only while the IDE is closed.`;
       } else if (slot1) {
-        help = 'Used while the IDE is closed.';
+        const src = overview && overview.sources && overview.sources.antigravity;
+        help = src === 'cloud_api' && acc.ideUp
+          ? 'Active — fallback while the IDE quota is unavailable or stale.'
+          : 'Used while the IDE is closed, or when IDE quota is stale.';
       } else {
         help = 'Read from the Cloud Code API, whether or not the IDE runs.';
       }
@@ -1291,21 +1296,26 @@
       return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
     }
 
-    // renderIDECard is slot 1's first source: the running IDE.
+    // renderIDECard is slot 1's local IDE channel.
     function renderIDECard() {
       const acc = resolveGoogleAccount('google');
       const src = overview && overview.sources && overview.sources.antigravity;
-      const running = src === 'local_ide';
+      const running = Boolean((acc && acc.ideUp) || src === 'local_ide');
       const email = acc && acc.ideEmail;
       const state = running ? 'Running' : src === 'cloud_api' || src === 'ide_offline' ? 'Not running' : '';
+      const help = email
+        ? (running
+          ? (src === 'cloud_api'
+            ? 'Running, but returned no fresh quota; using Google sign-in.'
+            : 'Read from the IDE over loopback; no network request.')
+          : 'Shown from the last time the IDE ran.')
+        : 'Open the Antigravity IDE and sign in; Gauge picks the account up from it.';
       return `
         <div class="sx-list">
           <div class="sx-row">
             <span class="sx-label">
               <b>${esc(email || 'No IDE account yet')}</b>
-              <span class="sx-help">${esc(email
-                ? (running ? 'Read from the IDE over loopback; no network request.' : 'Shown from the last time the IDE ran.')
-                : 'Open the Antigravity IDE and sign in; Gauge picks the account up from it.')}</span>
+              <span class="sx-help">${esc(help)}</span>
             </span>
             ${state ? tag(state) : ''}
           </div>

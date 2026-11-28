@@ -905,11 +905,15 @@ setInterval(refreshTickers, 1000);
 // Showing the popover re-measures: the first paint happens while the window is
 // still hidden, where layout can be empty and every measurement too small.
 // A short follow-up poll picks up any background refresh RefreshStale started
-// when the window opened.
+// when the window opened. Listen to both visibilitychange and focus because
+// macOS WKWebView menubar windows may not always toggle document.hidden.
 let showFollowupTimer = 0;
-document.addEventListener('visibilitychange', () => {
+let lastShowSync = 0;
+function syncOnShow() {
+  const now = Date.now();
+  if (now - lastShowSync < 250) return;
+  lastShowSync = now;
   clearTimeout(showFollowupTimer);
-  if (document.hidden) return;
   load();
   pollUpdate();
   if (document.body.classList.contains('settings-open')) settingsUI.reload();
@@ -917,5 +921,9 @@ document.addEventListener('visibilitychange', () => {
   showFollowupTimer = setTimeout(() => {
     if (!document.hidden) load();
   }, 350);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) syncOnShow();
 });
+window.addEventListener('focus', syncOnShow);
 syncScrollDepth();

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -29,23 +30,40 @@ func (OpenDesign) Title() string           { return "Open Design" }
 func (OpenDesign) Interval() time.Duration { return 5 * time.Minute }
 
 func (OpenDesign) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error) {
-	var out []model.Snapshot
-	var firstErr error
+	var (
+		out      []model.Snapshot
+		stale    []model.Snapshot
+		firstErr error
+		realErr  error
+	)
 	for _, slot := range InstanceSlots(ctx, d, "opendesign_control_key") {
 		snaps, user, err := collectOpenDesign(ctx, d, slot)
 		if err != nil {
-			if slot == 1 {
-				firstErr = err
+			if errors.Is(err, ErrNotConfigured) {
+				if slot == 1 && firstErr == nil {
+					firstErr = err
+				}
+				continue
 			}
+			if realErr == nil {
+				realErr = err
+			}
+			d.Log.Printf("opendesign: slot %d: %v", slot, err)
+			stale = append(stale, d.staleProviderSlot(ctx, "opendesign", slot, staleStatus(err))...)
 			continue
 		}
 		stampInstance(ctx, d, snaps, "opendesign", slot, user)
 		out = append(out, snaps...)
 	}
-	if len(out) == 0 && firstErr != nil {
-		return nil, firstErr
+	if len(out) == 0 {
+		if realErr != nil {
+			return nil, realErr
+		}
+		if firstErr != nil {
+			return nil, firstErr
+		}
 	}
-	return out, nil
+	return append(out, stale...), nil
 }
 
 // collectOpenDesign reads one instance: its workspace, then the billing

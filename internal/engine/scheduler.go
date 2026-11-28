@@ -253,10 +253,7 @@ func (e *Engine) RefreshStale() {
 		if inFlight || !hasLast {
 			continue
 		}
-		if status == model.StatusUnconfigured {
-			continue
-		}
-		if status == model.StatusExpiredAuth {
+		if status == model.StatusUnconfigured || status == model.StatusExpiredAuth {
 			if rec, ok := p.(providers.Recoverable); ok && rec.HasFreshCredentials(ctx, e.deps) {
 				go func(n string) { _, _ = e.RunOnce(ctx, n, false) }(name)
 			}

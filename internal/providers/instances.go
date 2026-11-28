@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/abcdlsj/gauge/internal/model"
 )
@@ -89,4 +90,31 @@ func stampInstance(ctx context.Context, d *Deps, snaps []model.Snapshot, provide
 			snaps[i].Account = name
 		}
 	}
+}
+
+// staleProviderSlot returns one slot's stored readings for provider marked with
+// status so a failed refresh on one instance keeps its cards visibly flagged
+// when another instance succeeds.
+func (d *Deps) staleProviderSlot(ctx context.Context, provider string, slot int, status string) []model.Snapshot {
+	all, err := d.Store.Snapshots(ctx)
+	if err != nil {
+		return nil
+	}
+	suffix := fmt.Sprintf("@%d", slot)
+	var out []model.Snapshot
+	for _, sn := range all {
+		if sn.Provider != provider {
+			continue
+		}
+		if slot <= 1 {
+			if strings.Contains(sn.Metric, "@") {
+				continue
+			}
+		} else if !strings.HasSuffix(sn.Metric, suffix) {
+			continue
+		}
+		sn.Status = status
+		out = append(out, sn)
+	}
+	return out
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -76,6 +77,9 @@ func (GCPBilling) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error
 
 	incCredits, incCost, respCurrency, err := queryCredits(ctx, d, project, table, cursor, auth)
 	if err != nil {
+		if errors.Is(err, ErrExpiredAuth) {
+			d.FlushTokens()
+		}
 		return nil, err
 	}
 	if respCurrency != "" {

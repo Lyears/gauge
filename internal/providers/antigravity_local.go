@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,8 +73,11 @@ type userStatus struct {
 	Picture string `json:"profilePictureUrl"`
 	Cascade struct {
 		Configs []struct {
-			ModelID string `json:"modelId"`
-			Label   string `json:"label"`
+			ModelID      string `json:"modelId"`
+			ModelOrAlias struct {
+				Model string `json:"model"`
+			} `json:"modelOrAlias"`
+			Label string `json:"label"`
 		} `json:"clientModelConfigs"`
 	} `json:"cascadeModelConfigData"`
 }
@@ -89,22 +93,48 @@ type localReading struct {
 }
 
 // collectLocal reads the identity, credits and quota pools from the running
-// IDE. ok is false when no IDE answered.
+// IDE. ok is false when no IDE answered. When several hubs are alive, it
+// prefers the first one that returns fresh (non-stale) quota pools.
 func collectLocal(ctx context.Context, d *Deps) (localReading, bool) {
+	hubs, err := liveHubs()
+	if err != nil {
+		d.Log.Printf("antigravity: local IDE unavailable: %v", err)
+		return localReading{}, false
+	}
+
+	now := time.Now().UTC()
+	var (
+		fallback    localReading
+		hasFallback bool
+		lastErr     error
+	)
+	for _, hub := range hubs {
+		status, err := fetchLocalStatus(ctx, d, hub)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		reading := buildLocalReading(status, fetchLocalPools(ctx, d, hub))
+		if len(reading.pools) > 0 && !poolsStale(reading.pools, now) {
+			return reading, true
+		}
+		if !hasFallback {
+			fallback = reading
+			hasFallback = true
+		}
+	}
+	if hasFallback {
+		return fallback, true
+	}
+	if lastErr != nil {
+		d.Log.Printf("antigravity: local IDE unavailable: %v", lastErr)
+	}
+	return localReading{}, false
+}
+
+func buildLocalReading(status userStatus, pools []poolSeries) localReading {
 	var out localReading
-	hub, err := discoverHub()
-	if err != nil {
-		d.Log.Printf("antigravity: local IDE unavailable: %v", err)
-		return out, false
-	}
-
-	status, err := fetchLocalStatus(ctx, d, hub)
-	if err != nil {
-		d.Log.Printf("antigravity: local IDE unavailable: %v", err)
-		return out, false
-	}
-	out.pools = fetchLocalPools(ctx, d, hub)
-
+	out.pools = pools
 	out.account = model.Account{
 		Slot:    1,
 		Email:   status.Email,
@@ -117,8 +147,9 @@ func collectLocal(ctx context.Context, d *Deps) (localReading, bool) {
 
 	out.labels = make(map[string]string, len(status.Cascade.Configs))
 	for _, cfg := range status.Cascade.Configs {
-		if cfg.ModelID != "" && cfg.Label != "" {
-			out.labels[cfg.ModelID] = cfg.Label
+		id := firstNonEmpty(cfg.ModelID, cfg.ModelOrAlias.Model)
+		if id != "" && cfg.Label != "" {
+			out.labels[id] = cfg.Label
 		}
 	}
 
@@ -131,7 +162,7 @@ func collectLocal(ctx context.Context, d *Deps) (localReading, bool) {
 		out.credits = append(out.credits, creditSeries("Flow credits",
 			status.PlanStatus.AvailableFlowCredits, plan.MonthlyFlowCredits))
 	}
-	return out, true
+	return out
 }
 
 // creditSeries renders one credit pool as a series row.
@@ -160,18 +191,54 @@ func fetchLocalStatus(ctx context.Context, d *Deps, hub hubDiscovery) (userStatu
 	return envelope.UserStatus, nil
 }
 
-// discoverHub finds the newest hub_*.json whose process is still alive.
+// hubProcessCommand resolves a live hub PID's command line; overridden in tests.
+var hubProcessCommand = processCommand
+
+// isGeminiAppCommand reports whether a hub PID belongs to macOS Gemini.app
+// (which shares ~/.gemini/antigravity/daemon with the Antigravity IDE).
+// Antigravity IDE hubs are tried first; Gemini.app hubs remain a lower-priority
+// fallback when Antigravity is closed and Gemini.app is healthy.
+func isGeminiAppCommand(cmd string) bool {
+	l := strings.ToLower(strings.TrimSpace(cmd))
+	if l == "" {
+		return false
+	}
+	return strings.Contains(l, "gemini.app/") || strings.Contains(l, `gemini.app\`)
+}
+
+// discoverHub finds the highest-priority hub_*.json whose process is still alive.
 func discoverHub() (hubDiscovery, error) {
+	hubs, err := liveHubs()
+	if err != nil {
+		return hubDiscovery{}, err
+	}
+	return hubs[0], nil
+}
+
+// liveHubs returns every hub_*.json whose process is still alive, ordered with
+// Antigravity IDE hubs ahead of Gemini.app helpers and newest first within each
+// tier.
+func liveHubs() ([]hubDiscovery, error) {
 	candidates := hubCandidates()
 	if len(candidates) == 0 {
-		return hubDiscovery{}, fmt.Errorf("no IDE discovery file found")
+		return nil, fmt.Errorf("no IDE discovery file found")
 	}
+	var primary, fallback []hubDiscovery
 	for _, hub := range candidates {
-		if processAlive(hub.PID) {
-			return hub, nil
+		if !processAlive(hub.PID) {
+			continue
 		}
+		if isGeminiAppCommand(hubProcessCommand(hub.PID)) {
+			fallback = append(fallback, hub)
+			continue
+		}
+		primary = append(primary, hub)
 	}
-	return hubDiscovery{}, fmt.Errorf("no running IDE process found")
+	live := append(primary, fallback...)
+	if len(live) == 0 {
+		return nil, fmt.Errorf("no running IDE process found")
+	}
+	return live, nil
 }
 
 // hubCandidates reads every discovery file the IDE wrote, newest first. Liveness
@@ -212,16 +279,41 @@ func hubCandidates() []hubDiscovery {
 	return candidates
 }
 
-// hubClientVersion is the hub release the installed IDE runs, read from its
-// discovery file. The quota endpoint gates groups on it, so it must come from
-// the installation rather than a constant.
+// hubClientVersion is the highest hub release found in the IDE discovery files,
+// never older than hubClientFallbackVersion. The quota endpoint gates groups on
+// it, so an older app starting after a newer IDE must not downgrade it.
 func hubClientVersion() string {
+	best := hubClientFallbackVersion
 	for _, hub := range hubCandidates() {
-		if v := strings.TrimSpace(hub.Version); v != "" {
-			return v
+		v := strings.TrimSpace(hub.Version)
+		if v != "" && compareDottedVersion(v, best) > 0 {
+			best = v
 		}
 	}
-	return hubClientFallbackVersion
+	return best
+}
+
+// compareDottedVersion compares dot-separated numeric versions (e.g. "2.33.0" > "2.31.0").
+func compareDottedVersion(a, b string) int {
+	pa := strings.Split(strings.TrimPrefix(a, "v"), ".")
+	pb := strings.Split(strings.TrimPrefix(b, "v"), ".")
+	n := max(len(pa), len(pb))
+	for i := 0; i < n; i++ {
+		var ai, bi int
+		if i < len(pa) {
+			ai, _ = strconv.Atoi(strings.SplitN(pa[i], "-", 2)[0])
+		}
+		if i < len(pb) {
+			bi, _ = strconv.Atoi(strings.SplitN(pb[i], "-", 2)[0])
+		}
+		if ai != bi {
+			if ai > bi {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
 }
 
 // localTLSClient accepts the language server's self-signed certificate. It only

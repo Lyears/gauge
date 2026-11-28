@@ -213,7 +213,7 @@ func (Colab) HasFreshCredentials(ctx context.Context, d *Deps) bool {
 
 // colabCookie prefers the live browser session over a pasted cookie.
 func colabCookie(ctx context.Context, d *Deps) string {
-	if header, ok := d.BrowserCookies(ctx, "google.com", googleCookieNames); ok {
+	if header, ok := d.BrowserCookies(ctx, "colab.clients6.google.com", googleCookieNames); ok {
 		return header
 	}
 	return d.Setting(ctx, "colab_cookie")

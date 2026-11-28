@@ -182,7 +182,7 @@ func (GoogleFlow) HasFreshCredentials(ctx context.Context, d *Deps) bool {
 
 // flowCookie prefers the live browser session over a pasted cookie.
 func flowCookie(ctx context.Context, d *Deps) string {
-	if header, ok := d.BrowserCookies(ctx, "google.com", googleCookieNames); ok {
+	if header, ok := d.BrowserCookies(ctx, "aisandbox-pa.clients6.google.com", googleCookieNames); ok {
 		return header
 	}
 	return d.Setting(ctx, "flow_cookie")

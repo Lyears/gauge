@@ -152,7 +152,37 @@ func (Antigravity) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, erro
 	return append(snaps, extra...), nil
 }
 
-// collectPrimary reads slot 1: the IDE first, then Gauge's own sign-in.
+// stalePoolGrace tolerates minor clock skew and reset-boundary lag before
+// treating an IDE quota bucket whose reset time is in the past as stale cache.
+const stalePoolGrace = 2 * time.Minute
+
+// poolsStale reports whether any grouped pool carries a reset timestamp that
+// has already passed, which happens when the IDE's local cache stops
+// refreshing (for example after its host auth expires) yet keeps serving 200.
+func poolsStale(pools []poolSeries, now time.Time) bool {
+	cutoff := now.Add(-stalePoolGrace)
+	for _, p := range pools {
+		if p.reset != nil && !p.reset.IsZero() && p.reset.Before(cutoff) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasFreshCredentials reports whether an offline IDE slot now has a live local
+// hub, so opening the popover wakes the collector right away.
+func (Antigravity) HasFreshCredentials(ctx context.Context, d *Deps) bool {
+	if d.Setting(ctx, "antigravity_source") != sourceIDEOffline {
+		return false
+	}
+	_, err := discoverHub()
+	return err == nil
+}
+
+// collectPrimary reads slot 1: the local IDE/Gemini hub first (Antigravity
+// ahead of Gemini.app) whenever it returns fresh quota pools, falling back to
+// Gauge's own OAuth sign-in when no hub is running or the hub returns empty or
+// stale pools.
 func collectPrimary(ctx context.Context, d *Deps, local localReading, ideUp bool) (model.Account, []model.Snapshot, error) {
 	signedIn := d.hasSignIn(ctx, 1)
 	var (
@@ -166,6 +196,7 @@ func collectPrimary(ctx context.Context, d *Deps, local localReading, ideUp bool
 	stamp := func(a model.Account, ideEmail string) model.Account {
 		a.Slot, a.Primary, a.OAuth = 1, true, signedIn
 		a.IDEEmail = ideEmail
+		a.IDEUp = ideUp
 		a.AuthExpired = expired
 		if signedIn {
 			a.SignInEmail = who.Email
@@ -175,20 +206,26 @@ func collectPrimary(ctx context.Context, d *Deps, local localReading, ideUp bool
 
 	if ideUp {
 		account := stamp(local.account, local.account.Email)
-		if len(local.pools) > 0 {
+		if len(local.pools) > 0 && !poolsStale(local.pools, time.Now().UTC()) {
 			_ = d.Store.Set(ctx, "antigravity_source", sourceLocalIDE)
 			return account, mergeFamilies(nil, local.pools, local.credits), nil
 		}
-		// The IDE answered without quota pools. Gauge's sign-in may stand in
-		// only when it is the same account; otherwise its numbers would sit
-		// under the IDE's name.
+		// The local hub answered without fresh quota pools (empty or stale
+		// reset time). Gauge's OAuth sign-in may stand in when it belongs to
+		// the same account; otherwise its numbers would sit under the IDE's name.
 		sameAccount := signedIn && who.Email != "" && strings.EqualFold(who.Email, account.Email)
+		var remoteErr error
 		if sameAccount {
-			models, pools, _, err := collectRemote(ctx, d, local.labels, SourceAntigravity)
+			models, pools, info, err := collectRemote(ctx, d, local.labels, SourceAntigravity)
 			if err == nil {
+				if account.TierID == "" {
+					account.TierID = tierName(info)
+					account.Tier = tierLabel(account.TierID)
+				}
 				_ = d.Store.Set(ctx, "antigravity_source", sourceCloudAPI)
 				return account, mergeFamilies(models, pools, local.credits), nil
 			}
+			remoteErr = err
 			account.AuthExpired = errors.Is(err, ErrExpiredAuth)
 			d.Log.Printf("antigravity: account 1: Cloud Code fallback failed: %v", err)
 		} else if signedIn {
@@ -196,8 +233,17 @@ func collectPrimary(ctx context.Context, d *Deps, local localReading, ideUp bool
 				who.Email, account.Email)
 		}
 		_ = d.Store.Set(ctx, "antigravity_source", sourceLocalIDE)
+		if len(local.pools) > 0 {
+			if remoteErr != nil {
+				return account, nil, fmt.Errorf("the IDE returned stale quota for %s and Cloud Code fallback failed: %w", account.Email, remoteErr)
+			}
+			return account, nil, fmt.Errorf("the IDE returned stale quota for %s (reset time already passed); re-open or sign in to the IDE, or sign in with Google in Gauge", account.Email)
+		}
 		if card, ok := otherCard(local.credits, nil); ok {
 			return account, []model.Snapshot{card}, nil
+		}
+		if remoteErr != nil {
+			return account, nil, remoteErr
 		}
 		return account, nil, fmt.Errorf("the IDE returned no quota pools for %s", account.Email)
 	}
@@ -237,27 +283,7 @@ func staleStatus(err error) string {
 // staleSlot returns one slot's stored readings marked with status so a failed
 // refresh keeps its last numbers visibly flagged instead of dropping them.
 func (d *Deps) staleSlot(ctx context.Context, slot int, status string) []model.Snapshot {
-	all, err := d.Store.Snapshots(ctx)
-	if err != nil {
-		return nil
-	}
-	suffix := fmt.Sprintf("@%d", slot)
-	var out []model.Snapshot
-	for _, sn := range all {
-		if sn.Provider != "antigravity" {
-			continue
-		}
-		if slot <= 1 {
-			if strings.Contains(sn.Metric, "@") {
-				continue
-			}
-		} else if !strings.HasSuffix(sn.Metric, suffix) {
-			continue
-		}
-		sn.Status = status
-		out = append(out, sn)
-	}
-	return out
+	return d.staleProviderSlot(ctx, "antigravity", slot, status)
 }
 
 // maxAccounts bounds how many identities the panel will poll.

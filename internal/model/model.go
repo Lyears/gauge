@@ -45,9 +45,11 @@ type Account struct {
 	// account keeps its OAuth channel whichever account the IDE uses.
 	IDEEmail    string `json:"ide_email,omitempty"`
 	SignInEmail string `json:"sign_in_email,omitempty"`
+	// IDEUp reports whether the local IDE answered on the last collection.
+	IDEUp bool `json:"ide_up,omitempty"`
 	// AuthExpired is set when Google rejected the slot's Gauge sign-in the
-	// last time it was used. While the IDE runs, slot 1's sign-in is not used
-	// and so not checked.
+	// last time it was used. While the IDE runs without a matching sign-in,
+	// slot 1's sign-in is not checked.
 	AuthExpired bool `json:"auth_expired,omitempty"`
 }
 

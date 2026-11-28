@@ -22,3 +22,6 @@ func processAlive(pid int) bool {
 	}
 	return code == stillActive
 }
+
+// processCommand is unused on Windows; returning "" keeps all live hubs eligible.
+func processCommand(int) string { return "" }

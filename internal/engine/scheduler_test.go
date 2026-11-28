@@ -168,6 +168,25 @@ func TestRefreshStaleRecoversFreshCredentials(t *testing.T) {
 	if rec.calls.Load() != 1 {
 		t.Fatalf("calls after fresh creds = %d, want 1", rec.calls.Load())
 	}
+
+	// Unconfigured recoverable provider (e.g. offline IDE) also wakes when fresh credentials appear.
+	rec2 := &recoverableStub{stubProvider: stubProvider{name: "antigravity", interval: 5 * time.Minute}}
+	rec2.fresh.Store(true)
+	eng2 := New(st, deps, []providers.Provider{rec2}, logger)
+	eng2.mu.Lock()
+	eng2.runCtx = ctx
+	eng2.lastRun["antigravity"] = time.Now().Add(-1 * time.Minute)
+	eng2.prevStatus["antigravity"] = model.StatusUnconfigured
+	eng2.mu.Unlock()
+
+	eng2.RefreshStale()
+	deadline = time.Now().Add(2 * time.Second)
+	for rec2.calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rec2.calls.Load() != 1 {
+		t.Fatalf("unconfigured recoverable calls = %d, want 1", rec2.calls.Load())
+	}
 }
 
 type flakyProvider struct {
