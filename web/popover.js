@@ -203,10 +203,59 @@ function renderPool(sn, label) {
   return `<div class="fam" data-family="${esc(tint)}">${head}${series.map(renderWindow).join('')}</div>`;
 }
 
-function renderMini(sn, label) {
+function isStaleCard(sn) {
+  return sn.status === 'error' || sn.status === 'expired_auth';
+}
+
+function isSessionProvider(provider) {
+  return provider === 'google-flow' || provider === 'colab';
+}
+
+function isAutoCookiePause(sn, runs) {
+  if (!sn || sn.status !== 'expired_auth' || !isSessionProvider(sn.provider)) return false;
+  const run = (runs || []).find((r) => r.provider === sn.provider);
+  return !/update the cookie/i.test(String((run && run.error) || ''));
+}
+
+function staleReason(cards, runs) {
+  const seen = new Set();
+  const parts = [];
+  let allAutoCookie = true;
+  for (const c of cards) {
+    const sn = c.sn || c;
+    if (!isStaleCard(sn) || seen.has(sn.provider)) continue;
+    seen.add(sn.provider);
+    if (isAutoCookiePause(sn, runs)) {
+      parts.push('Waiting on Chrome Google cookie · auto-refreshes when Chrome visits Google');
+      continue;
+    }
+    allAutoCookie = false;
+    const run = (runs || []).find((r) => r.provider === sn.provider);
+    if (sn.status === 'expired_auth') {
+      parts.push('Sign-in expired');
+    } else if (run && run.error) {
+      parts.push(friendlyError(run.error));
+    }
+  }
+  if (allAutoCookie && parts.length) return parts[0];
+  const detail = parts.length ? parts.join(' · ') : 'Last refresh failed; numbers may be old';
+  return `${detail} — click to open Settings`;
+}
+
+function stalePill(groupId, cards, runs) {
+  const stale = cards.filter((c) => isStaleCard(c.sn || c));
+  if (!stale.length) return '';
+  const soft = stale.every((c) => isAutoCookiePause(c.sn || c, runs));
+  const tip = staleReason(stale, runs);
+  const route = soft ? groupId : `${groupId}/connection`;
+  return `<button class="src-stale${soft ? ' is-soft' : ''}" type="button" data-settings="${esc(route)}" title="${esc(tip)}">stale</button>`;
+}
+
+function renderMini(sn, label, badge = '') {
   return `
     <div class="mini">
       <span class="label">${esc(label)}</span>
+      ${badge}
       <span class="spacer"></span>
       <span class="note">${sn.reset_at ? `resets in <b data-in="${sn.reset_at}"></b>` : `<b data-ago="${sn.updated_at}"></b>`}</span>
       <span class="value">${fmtNumber(sn.remaining, sn.unit)}<span>${esc(sn.unit || '')}</span></span>
@@ -218,6 +267,7 @@ function renderMini(sn, label) {
 // identities renders one section per identity instead of one shared block.
 function renderGroups(overview) {
   const quotas = overview.quotas || [];
+  const runs = overview.runs || [];
   const find = (it) => quotas.find((q) => q.provider === it.provider && q.metric === it.metric);
   return (overview.layout || []).filter((g) => !g.hidden).map((g) => {
     const cards = g.items.filter((it) => !it.hidden).map((it) => ({ it, sn: find(it) })).filter((c) => c.sn);
@@ -228,33 +278,42 @@ function renderGroups(overview) {
     const isGoogle = isSession || g.id === 'google' || /^google-\d+$/.test(g.id);
     const user = !isGoogle && cards[0].sn.account
       ? `<span class="src-user">${esc(cards[0].sn.account.split('@')[0])}</span>` : '';
+    // Flow and Colab live visually under Google AI but authenticate through
+    // browser cookies rather than Antigravity. Keep the group-header stale
+    // badge scoped to Antigravity and tag Flow/Colab on their own rows so a
+    // stale cookie never makes fresh model quotas look outdated.
+    const separateSessionStale = cards.some((c) => c.sn.provider === 'antigravity');
+    const headerCards = separateSessionStale
+      ? cards.filter((c) => !isSessionProvider(c.sn.provider))
+      : cards;
     return `
       <section class="src" data-group="${esc(g.id)}"${g.slot ? ` data-slot="${g.slot}"` : ''}>
         <div class="src-head">
           <span class="src-name">${esc(g.title)}</span>
-          ${staleTag(cards)}
+          ${stalePill(g.id, headerCards, runs)}
           ${user}
         </div>
         ${isGoogle ? renderAccountLine(g, g.detail, isSession ? 'web' : '') : ''}
-        ${bodyFor(cards)}
+        ${bodyFor(cards, g.id, runs, separateSessionStale)}
       </section>`;
   }).join('');
 }
 
-function staleTag(cards) {
-  return cards.some((c) => c.sn.status === 'error' || c.sn.status === 'expired_auth')
-    ? '<span class="src-stale" title="Last refresh failed; numbers may be old">stale</span>' : '';
-}
-
-function bodyFor(cards) {
+function bodyFor(cards, groupId, runs, separateSessionStale) {
   const pools = cards.filter((c) => c.sn.series && c.sn.series.length).length;
-  return cards.map(({ it, sn }) => (sn.series && sn.series.length
-    // A lone plan card needs no label under the subscription title, but an
-    // Antigravity pool keeps its name even when it is the only card left: a
-    // second Google identity hides Flow and Colab, and dropping the label
-    // made its pool look unlike the same pool on the primary identity.
-    ? renderPool(sn, it.provider === 'antigravity' || pools > 1 || cards.length > 1 ? it.label : '')
-    : renderMini(sn, shortNames[sn.metric] || it.label))).join('');
+  return cards.map(({ it, sn }) => {
+    if (sn.series && sn.series.length) {
+      // A lone plan card needs no label under the subscription title, but an
+      // Antigravity pool keeps its name even when it is the only card left: a
+      // second Google identity hides Flow and Colab, and dropping the label
+      // made its pool look unlike the same pool on the primary identity.
+      return renderPool(sn, it.provider === 'antigravity' || pools > 1 || cards.length > 1 ? it.label : '');
+    }
+    const badge = separateSessionStale && isSessionProvider(sn.provider)
+      ? stalePill(groupId, [sn], runs)
+      : '';
+    return renderMini(sn, shortNames[sn.metric] || it.label, badge);
+  }).join('');
 }
 
 // STATE_WORD is the short label the startup list puts next to a source.
@@ -393,16 +452,72 @@ function renderStartup(overview) {
     </div>`;
 }
 
+// Keep the refresh button spinning for at least one full revolution (matching
+// the 800ms CSS keyframe) so short refreshes and clicks always give crisp
+// motion feedback instead of snapping back mid-turn.
+const SPIN_MS = 800;
+let manualRefreshing = false;
+let bgRefreshing = false;
+let spinUntil = 0;
+let spinStopTimer = 0;
+let latestOverview = null;
+
+function syncRefreshSpin() {
+  const btn = $('#refresh-all');
+  if (!btn) return;
+  const active = manualRefreshing || bgRefreshing;
+  clearTimeout(spinStopTimer);
+  if (active) {
+    if (!btn.classList.contains('spinning')) {
+      spinUntil = Date.now() + SPIN_MS;
+      btn.classList.add('spinning');
+    } else {
+      spinUntil = Math.max(spinUntil, Date.now() + 120);
+    }
+    btn.title = 'Refreshing…';
+    btn.setAttribute('aria-label', 'Refreshing');
+    return;
+  }
+  const remain = spinUntil - Date.now();
+  if (remain > 20) {
+    spinStopTimer = setTimeout(syncRefreshSpin, remain);
+    return;
+  }
+  btn.classList.remove('spinning');
+  btn.title = 'Refresh';
+  btn.setAttribute('aria-label', 'Refresh');
+}
+
+function paintSyncFooter(overview) {
+  const syncEl = $('#sync');
+  if (!syncEl) return;
+  const active = manualRefreshing || bgRefreshing;
+  const quotas = (overview && overview.quotas) || [];
+  const times = quotas.map((q) => new Date(q.updated_at).getTime()).filter((n) => !Number.isNaN(n));
+  const latest = times.length ? Math.max(...times) : null;
+  if (active) {
+    syncEl.innerHTML = latest
+      ? `<span class="sync-live"><i class="sync-dot" aria-hidden="true"></i>refreshing…</span> · <b data-ago="${new Date(latest).toISOString()}"></b>`
+      : '<span class="sync-live"><i class="sync-dot" aria-hidden="true"></i>refreshing…</span>';
+    return;
+  }
+  const st = overview ? startupState(overview) : { word: 'syncing…' };
+  syncEl.innerHTML = latest
+    ? `updated <b data-ago="${new Date(latest).toISOString()}"></b>`
+    : esc(st.word);
+}
+
 let fastPollTimer = 0;
-function scheduleFastPoll() {
+function scheduleFastPoll(delay = 1500) {
   if (fastPollTimer) return;
   fastPollTimer = setTimeout(() => {
     fastPollTimer = 0;
     if (!document.hidden) load();
-  }, 2000);
+  }, delay);
 }
 
 function render(overview) {
+  latestOverview = overview;
   const quotas = overview.quotas || [];
   const root = $('#pop-body');
   const sources = renderGroups(overview);
@@ -412,13 +527,12 @@ function render(overview) {
       ? '<div class="mini notice">Every card is hidden. Turn some on in Settings.</div>'
       : renderStartup(overview));
 
-  const times = quotas.map((q) => new Date(q.updated_at).getTime()).filter((n) => !Number.isNaN(n));
-  const latest = times.length ? Math.max(...times) : null;
-  $('#sync').innerHTML = latest
-    ? `updated <b data-ago="${new Date(latest).toISOString()}"></b>`
-    : esc(st.word);
+  bgRefreshing = Array.isArray(overview.refreshing) && overview.refreshing.length > 0;
+  syncRefreshSpin();
+  paintSyncFooter(overview);
   refreshTickers();
-  if (!quotas.length && st.running) scheduleFastPoll();
+  if (bgRefreshing) scheduleFastPoll(900);
+  else if (!quotas.length && st.running) scheduleFastPoll(2000);
   if (!document.body.classList.contains('settings-open')) fitWindow();
   syncScrollDepth();
 }
@@ -533,24 +647,55 @@ $('#settings-refresh').addEventListener('click', async (e) => {
   if (btn.disabled) return;
   btn.disabled = true;
   btn.classList.add('spinning');
+  const minDone = new Promise((resolve) => setTimeout(resolve, SPIN_MS));
   try {
     await settingsUI.refreshCurrent();
   } finally {
+    await minDone;
     btn.classList.remove('spinning');
     btn.disabled = false;
   }
 });
 
+function refreshSummaryToast(runs) {
+  const active = (runs || []).filter((r) => r.status !== 'unconfigured');
+  if (!active.length) return 'Refreshed';
+  let ok = 0;
+  let failed = 0;
+  let cookiePaused = 0;
+  let cooldown = 0;
+  for (const r of active) {
+    if (r.error === 'cooldown') cooldown++;
+    else if (isAutoCookiePause(r, runs)) cookiePaused++;
+    else if (r.status === 'error' || r.status === 'expired_auth') failed++;
+    else if (r.status === 'ok') ok++;
+  }
+  if (ok === 0 && failed === 0 && cookiePaused === 0 && cooldown > 0) return 'Recently refreshed · try in a moment';
+  if (failed > 0 && ok > 0) return `Updated · ${failed} ${failed === 1 ? 'source' : 'sources'} stale`;
+  if (failed > 0) return 'Still failing — click stale to check settings';
+  if (cookiePaused > 0) return 'Refreshed · waiting on Chrome cookie';
+  return 'Refreshed';
+}
+
 $('#refresh-all').addEventListener('click', async (e) => {
   const btn = e.currentTarget;
+  if (btn.disabled) return;
   btn.disabled = true;
+  manualRefreshing = true;
+  syncRefreshSpin();
+  paintSyncFooter(latestOverview);
+  refreshTickers();
   try {
-    await api('/api/refresh-all', { method: 'POST' });
-    toast('Refreshed');
+    const res = await api('/api/refresh-all', { method: 'POST' });
     await load();
+    toast(refreshSummaryToast(res && res.runs));
   } catch (err) {
     toast(`Refresh failed: ${err.message}`);
   } finally {
+    manualRefreshing = false;
+    syncRefreshSpin();
+    paintSyncFooter(latestOverview);
+    refreshTickers();
     btn.disabled = false;
   }
 });
@@ -759,11 +904,18 @@ setInterval(load, 20000);
 setInterval(refreshTickers, 1000);
 // Showing the popover re-measures: the first paint happens while the window is
 // still hidden, where layout can be empty and every measurement too small.
+// A short follow-up poll picks up any background refresh RefreshStale started
+// when the window opened.
+let showFollowupTimer = 0;
 document.addEventListener('visibilitychange', () => {
+  clearTimeout(showFollowupTimer);
   if (document.hidden) return;
   load();
   pollUpdate();
   if (document.body.classList.contains('settings-open')) settingsUI.reload();
   fitWindow();
+  showFollowupTimer = setTimeout(() => {
+    if (!document.hidden) load();
+  }, 350);
 });
 syncScrollDepth();

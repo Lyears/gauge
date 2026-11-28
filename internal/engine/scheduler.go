@@ -3,9 +3,12 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"math/rand/v2"
+	"net"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +25,15 @@ var (
 
 // manualCooldown keeps repeated clicks from hammering upstream APIs.
 const manualCooldown = 60 * time.Second
+
+// browserCookieCheckInterval is how often a paused browser-cookie collector
+// checks Chrome's local cookie DB for a rotated session. Unchanged cookies
+// short-circuit locally without hitting upstream.
+const browserCookieCheckInterval = 10 * time.Minute
+
+// retryBackoff is the pause before retrying a transient transport failure once.
+// Tests lower it so unit tests finish without sleeping.
+var retryBackoff = 1500 * time.Millisecond
 
 // Engine owns the provider loops, the run bookkeeping and the alert hook.
 type Engine struct {
@@ -73,6 +85,7 @@ type Overview struct {
 	Settings    map[string]bool      `json:"settings"`
 	Sources     map[string]string    `json:"sources,omitempty"`
 	Cooldown    map[string]time.Time `json:"cooldown"`
+	Refreshing  []string             `json:"refreshing,omitempty"`
 	// Layout is the subscription groups and their cards, in the user's
 	// order, with the visibility the menu bar and the overview apply.
 	Layout []LayoutGroup `json:"layout"`
@@ -151,21 +164,32 @@ func (e *Engine) loop(ctx context.Context, p providers.Provider) {
 			e.log.Printf("[%s] collect: %v", p.Name(), err)
 		}
 		interval := e.deps.IntervalOverride(ctx, p.Name(), p.Interval())
-		base := e.nextInterval(p.Name(), interval, err)
+		base := e.nextInterval(ctx, p, interval, err)
 		delay = base + jitterFor(p.Name(), base)
 	}
 }
 
 // nextInterval applies capped exponential backoff on repeated failures,
 // rate limits, and expired credentials so a broken source never hammers upstream.
-func (e *Engine) nextInterval(name string, base time.Duration, err error) time.Duration {
+func (e *Engine) nextInterval(ctx context.Context, p providers.Provider, base time.Duration, err error) time.Duration {
 	if err == nil || errors.Is(err, providers.ErrNotConfigured) || errors.Is(err, ErrCooldown) {
 		return base
 	}
 	e.mu.Lock()
-	fails := e.failures[name]
+	fails := e.failures[p.Name()]
 	e.mu.Unlock()
-	return backoffDelay(base, fails, err)
+	return e.nextDelay(ctx, p, base, fails, err)
+}
+
+func (e *Engine) nextDelay(ctx context.Context, p providers.Provider, base time.Duration, failures int, err error) time.Duration {
+	if errors.Is(err, providers.ErrExpiredAuth) && e.deps.UsesBrowserCookies(ctx) {
+		if _, ok := p.(providers.Recoverable); ok {
+			// Local cookie fingerprint check only; upstream is not called until
+			// Chrome rotates the session cookie.
+			return min(base, browserCookieCheckInterval)
+		}
+	}
+	return backoffDelay(base, failures, err)
 }
 
 func backoffDelay(base time.Duration, failures int, err error) time.Duration {
@@ -204,7 +228,8 @@ func backoffDelay(base time.Duration, failures int, err error) time.Duration {
 
 // RefreshStale triggers a background collection for any active provider whose
 // last run is older than its configured interval (for example after macOS wakes
-// from sleep). Paused and unconfigured providers are skipped.
+// from sleep), or whose expired browser-cookie session now sees a rotated cookie.
+// Unconfigured and still-expired providers are skipped.
 func (e *Engine) RefreshStale() {
 	e.mu.Lock()
 	ctx := e.runCtx
@@ -212,7 +237,9 @@ func (e *Engine) RefreshStale() {
 	if ctx == nil || ctx.Err() != nil {
 		return
 	}
-	now := time.Now()
+	// Strip the monotonic reading so macOS sleep time counts toward elapsed
+	// time; mach_absolute_time pauses while the machine is asleep.
+	now := time.Now().Round(0)
 	for _, p := range e.providers {
 		name := p.Name()
 		interval := e.deps.IntervalOverride(ctx, name, p.Interval())
@@ -226,10 +253,16 @@ func (e *Engine) RefreshStale() {
 		if inFlight || !hasLast {
 			continue
 		}
-		if status == model.StatusUnconfigured || status == model.StatusExpiredAuth {
+		if status == model.StatusUnconfigured {
 			continue
 		}
-		if now.Sub(last) >= interval {
+		if status == model.StatusExpiredAuth {
+			if rec, ok := p.(providers.Recoverable); ok && rec.HasFreshCredentials(ctx, e.deps) {
+				go func(n string) { _, _ = e.RunOnce(ctx, n, false) }(name)
+			}
+			continue
+		}
+		if now.Sub(last.Round(0)) >= interval {
 			go func(n string) { _, _ = e.RunOnce(ctx, n, false) }(name)
 		}
 	}
@@ -262,9 +295,10 @@ func (e *Engine) RunOnce(ctx context.Context, name string, manual bool) (model.R
 		return model.RunState{Provider: name, Status: model.StatusRunning}, ErrCooldown
 	}
 	if manual {
-		if last, ok := e.lastRun[name]; ok && time.Since(last) < manualCooldown {
+		if last, ok := e.lastRun[name]; ok && time.Now().Round(0).Sub(last.Round(0)) < manualCooldown {
+			prev := e.prevStatus[name]
 			e.mu.Unlock()
-			return model.RunState{Provider: name, Status: model.StatusRunning}, ErrCooldown
+			return model.RunState{Provider: name, Status: prev, Error: "cooldown"}, ErrCooldown
 		}
 	}
 	e.inFlight[name] = true
@@ -277,16 +311,13 @@ func (e *Engine) RunOnce(ctx context.Context, name string, manual bool) (model.R
 		e.mu.Unlock()
 	}()
 
-	runCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-
 	started := time.Now()
 	runs := model.RunState{Provider: name, Status: model.StatusRunning, LastRun: &started}
 	next := started.Add(e.deps.IntervalOverride(ctx, name, prov.Interval()))
 	runs.NextRun = &next
 	_ = e.store.PutRun(ctx, runs)
 
-	snaps, err := prov.Collect(runCtx, e.deps)
+	snaps, err := e.collectWithRetry(ctx, prov, manual)
 	duration := time.Since(started)
 
 	finished := time.Now()
@@ -303,7 +334,7 @@ func (e *Engine) RunOnce(ctx context.Context, name string, manual bool) (model.R
 	e.mu.Unlock()
 
 	baseInterval := e.deps.IntervalOverride(ctx, name, prov.Interval())
-	next = finished.Add(backoffDelay(baseInterval, fails, err))
+	next = finished.Add(e.nextDelay(ctx, prov, baseInterval, fails, err))
 	runs.NextRun = &next
 
 	if err != nil {
@@ -359,6 +390,13 @@ func (e *Engine) observeStatus(ctx context.Context, name string, run model.RunSt
 		level = "info"
 		message = "waiting for credentials"
 	case model.StatusExpiredAuth:
+		if prov, ok := e.find(name); ok && e.deps.UsesBrowserCookies(ctx) {
+			if _, rec := prov.(providers.Recoverable); rec {
+				level = "info"
+				message = "Chrome session paused; will refresh automatically"
+				break
+			}
+		}
 		level = "error"
 		message = "credentials rejected, update them in settings"
 	default:
@@ -380,6 +418,66 @@ func (e *Engine) observeStatus(ctx context.Context, name string, run model.RunSt
 			break
 		}
 	}
+}
+
+// collectWithRetry runs a provider once and retries one time on a transient
+// transport or 5xx error, so a brief proxy hiccup does not flip cards stale for
+// an entire polling interval.
+func (e *Engine) collectWithRetry(ctx context.Context, prov providers.Provider, manual bool) ([]model.Snapshot, error) {
+	attempt := func() ([]model.Snapshot, error) {
+		runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		if manual {
+			runCtx = providers.WithManualRefresh(runCtx)
+		}
+		return prov.Collect(runCtx, e.deps)
+	}
+	snaps, err := attempt()
+	if err == nil || ctx.Err() != nil || !isTransientError(err) {
+		return snaps, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, err
+	case <-time.After(retryBackoff):
+	}
+	return attempt()
+}
+
+// isTransientError matches network glitches and upstream 5xx replies that are
+// safe to retry once immediately.
+func isTransientError(err error) bool {
+	if err == nil ||
+		errors.Is(err, providers.ErrNotConfigured) ||
+		errors.Is(err, providers.ErrExpiredAuth) ||
+		errors.Is(err, providers.ErrRateLimited) ||
+		errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	msg := err.Error()
+	for _, needle := range []string{
+		"EOF",
+		"timeout",
+		"connection reset",
+		"connection refused",
+		"broken pipe",
+		"HTTP 500",
+		"HTTP 502",
+		"HTTP 503",
+		"HTTP 504",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // classify maps a collector error onto a user-visible status.
@@ -483,13 +581,19 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 	sort.Slice(meta, func(i, j int) bool { return meta[i].Name < meta[j].Name })
 
 	cooldown := make(map[string]time.Time, len(e.providers))
+	var refreshing []string
 	e.mu.Lock()
 	for _, p := range e.providers {
-		if last, ok := e.lastRun[p.Name()]; ok {
-			cooldown[p.Name()] = last.Add(manualCooldown)
+		name := p.Name()
+		if last, ok := e.lastRun[name]; ok {
+			cooldown[name] = last.Add(manualCooldown)
+		}
+		if e.inFlight[name] {
+			refreshing = append(refreshing, name)
 		}
 	}
 	e.mu.Unlock()
+	sort.Strings(refreshing)
 
 	settings := make(map[string]bool, len(keys))
 	for _, k := range keys {
@@ -512,6 +616,7 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		Settings:    settings,
 		Sources:     sources,
 		Cooldown:    cooldown,
+		Refreshing:  refreshing,
 		Layout:      e.Layout(ctx, quotas, accounts),
 	}, nil
 }

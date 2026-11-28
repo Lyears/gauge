@@ -94,16 +94,30 @@ func TestColabPausesOnExpiredAuth(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatalf("hits after paused call = %d, want 1", hits.Load())
 	}
+	if (Colab{}).HasFreshCredentials(ctx, d) {
+		t.Fatal("HasFreshCredentials = true with unchanged cookie, want false")
+	}
 
-	// Updating the cookie clears the pause and succeeds.
+	// Manual refresh bypasses the pause guard once to probe upstream.
+	if _, err := (Colab{}).Collect(WithManualRefresh(ctx), d); !errors.Is(err, ErrExpiredAuth) {
+		t.Fatalf("manual probe error = %v, want ErrExpiredAuth", err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("hits after manual probe = %d, want 2", hits.Load())
+	}
+
+	// Updating the cookie flags fresh credentials, clears the pause, and succeeds.
 	status.Store(http.StatusOK)
 	_ = d.Store.Set(ctx, "colab_cookie", "SID=abc; SAPISID=fresh")
+	if !(Colab{}).HasFreshCredentials(ctx, d) {
+		t.Fatal("HasFreshCredentials = false after cookie change, want true")
+	}
 	snaps, err := (Colab{}).Collect(ctx, d)
 	if err != nil {
 		t.Fatalf("recovery failed: %v", err)
 	}
-	if len(snaps) == 0 || hits.Load() != 2 {
-		t.Fatalf("snaps=%d hits=%d, want >0 and 2", len(snaps), hits.Load())
+	if len(snaps) == 0 || hits.Load() != 3 {
+		t.Fatalf("snaps=%d hits=%d, want >0 and 3", len(snaps), hits.Load())
 	}
 }
 

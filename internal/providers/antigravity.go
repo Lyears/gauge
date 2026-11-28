@@ -147,7 +147,7 @@ func (Antigravity) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, erro
 		// set: carry slot 1's last readings over, flagged, so its account
 		// stays on screen instead of vanishing.
 		d.Log.Printf("antigravity: account 1: %v", err)
-		snaps = d.staleSlotOne(ctx)
+		snaps = d.staleSlot(ctx, 1, staleStatus(err))
 	}
 	return append(snaps, extra...), nil
 }
@@ -226,18 +226,35 @@ func collectPrimary(ctx context.Context, d *Deps, local localReading, ideUp bool
 // holds no sign-in.
 const IDEOfflineHint = "the Antigravity IDE is not running; open it, or sign in to Gauge with this account to read its quota while the IDE is closed"
 
-// staleSlotOne returns slot 1's stored readings marked as failed.
-func (d *Deps) staleSlotOne(ctx context.Context) []model.Snapshot {
+// staleStatus maps a failed read onto the snapshot status the UI flags as stale.
+func staleStatus(err error) string {
+	if errors.Is(err, ErrExpiredAuth) {
+		return model.StatusExpiredAuth
+	}
+	return model.StatusError
+}
+
+// staleSlot returns one slot's stored readings marked with status so a failed
+// refresh keeps its last numbers visibly flagged instead of dropping them.
+func (d *Deps) staleSlot(ctx context.Context, slot int, status string) []model.Snapshot {
 	all, err := d.Store.Snapshots(ctx)
 	if err != nil {
 		return nil
 	}
+	suffix := fmt.Sprintf("@%d", slot)
 	var out []model.Snapshot
 	for _, sn := range all {
-		if sn.Provider != "antigravity" || strings.Contains(sn.Metric, "@") {
+		if sn.Provider != "antigravity" {
 			continue
 		}
-		sn.Status = model.StatusError
+		if slot <= 1 {
+			if strings.Contains(sn.Metric, "@") {
+				continue
+			}
+		} else if !strings.HasSuffix(sn.Metric, suffix) {
+			continue
+		}
+		sn.Status = status
 		out = append(out, sn)
 	}
 	return out
@@ -278,6 +295,7 @@ func collectExtraAccounts(ctx context.Context, d *Deps, seen string) ([]model.Sn
 		if err != nil {
 			label.AuthExpired = errors.Is(err, ErrExpiredAuth)
 			d.Log.Printf("antigravity: account %d: %v", slot, err)
+			snaps = append(snaps, d.staleSlot(ctx, slot, staleStatus(err))...)
 			accounts = append(accounts, label)
 			continue
 		}

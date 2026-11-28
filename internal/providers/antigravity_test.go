@@ -106,3 +106,29 @@ func TestHubClientVersionReadsTheDiscoveryFile(t *testing.T) {
 		t.Fatalf("fallback = %q", got)
 	}
 }
+
+func TestStaleSlotPreservesOnlyTargetSlot(t *testing.T) {
+	ctx := context.Background()
+	d := newTestDeps(t)
+	if err := d.Store.PutSnapshots(ctx, "antigravity", []model.Snapshot{
+		{Provider: "antigravity", Metric: "gemini_models", Label: "Gemini", Status: model.StatusOK},
+		{Provider: "antigravity", Metric: "gemini_models@2", Label: "Gemini", Status: model.StatusOK},
+		{Provider: "antigravity", Metric: "claude_models@2", Label: "Claude", Status: model.StatusOK},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	slot1 := d.staleSlot(ctx, 1, model.StatusError)
+	if len(slot1) != 1 || slot1[0].Metric != "gemini_models" || slot1[0].Status != model.StatusError {
+		t.Fatalf("slot1 = %+v", slot1)
+	}
+	slot2 := d.staleSlot(ctx, 2, model.StatusExpiredAuth)
+	if len(slot2) != 2 {
+		t.Fatalf("slot2 = %+v, want 2 snapshots", slot2)
+	}
+	for _, sn := range slot2 {
+		if !strings.HasSuffix(sn.Metric, "@2") || sn.Status != model.StatusExpiredAuth {
+			t.Fatalf("unexpected slot2 snapshot: %+v", sn)
+		}
+	}
+}

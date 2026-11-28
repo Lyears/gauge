@@ -39,9 +39,13 @@ func (GoogleFlow) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error
 		return nil, fmt.Errorf("%w: no cookie; enable browser cookies or paste flow_cookie", ErrNotConfigured)
 	}
 
-	// A rejected session pauses polling until a new cookie appears.
-	if d.Setting(ctx, "flow_auth_state") == "expired" {
+	// A rejected session pauses automatic polling until a new cookie appears;
+	// manual refreshes probe upstream once so the user can test recovery now.
+	if !isManualRefresh(ctx) && d.Setting(ctx, "flow_auth_state") == "expired" {
 		if d.Setting(ctx, "flow_cookie_fp") == shortFingerprint(cookie) {
+			if d.UsesBrowserCookies(ctx) {
+				return nil, fmt.Errorf("%w: waiting for Chrome to refresh Google session", ErrExpiredAuth)
+			}
 			return nil, fmt.Errorf("%w: session paused, update the cookie", ErrExpiredAuth)
 		}
 		_ = d.Store.Delete(ctx, "flow_auth_state")
@@ -78,9 +82,16 @@ func (GoogleFlow) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
+		if d.Setting(ctx, "flow_auth_state") != "" {
+			_ = d.Store.Delete(ctx, "flow_auth_state")
+			_ = d.Store.Delete(ctx, "flow_cookie_fp")
+		}
 	case http.StatusUnauthorized, http.StatusForbidden:
 		_ = d.Store.Set(ctx, "flow_auth_state", "expired")
 		_ = d.Store.Set(ctx, "flow_cookie_fp", shortFingerprint(cookie))
+		if d.UsesBrowserCookies(ctx) {
+			return nil, fmt.Errorf("%w: waiting for Chrome to refresh Google session (HTTP %d)", ErrExpiredAuth, resp.StatusCode)
+		}
 		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrExpiredAuth, resp.StatusCode, snippet(body))
 	case http.StatusTooManyRequests:
 		return nil, fmt.Errorf("%w: HTTP 429: %s", ErrRateLimited, snippet(body))
@@ -157,6 +168,16 @@ func parseFlowCredits(body []byte) (flowBalance, error) {
 		}
 	}
 	return out, nil
+}
+
+// HasFreshCredentials reports whether a paused Flow session now sees a new
+// cookie (for example after Chrome rotated Google's session cookies).
+func (GoogleFlow) HasFreshCredentials(ctx context.Context, d *Deps) bool {
+	if d.Setting(ctx, "flow_auth_state") != "expired" {
+		return false
+	}
+	cookie := flowCookie(ctx, d)
+	return cookie != "" && d.Setting(ctx, "flow_cookie_fp") != shortFingerprint(cookie)
 }
 
 // flowCookie prefers the live browser session over a pasted cookie.

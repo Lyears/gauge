@@ -519,16 +519,37 @@
 
     const BROKEN = ['expired_auth', 'error', 'unconfigured'];
 
+    function browserCookiesEnabled() {
+      const g = sections.find((s) => s.id === 'google');
+      const f = g && (g.fields || []).find((x) => x.key === 'browser_cookies');
+      return !f || (f.value || f.default || 'chrome') !== 'off';
+    }
+
+    function isAutoCookiePause(r) {
+      return Boolean(
+        r
+        && (r.provider === 'google-flow' || r.provider === 'colab')
+        && r.status === 'expired_auth'
+        && browserCookiesEnabled()
+        && !/update the cookie/i.test(String(r.error || '')),
+      );
+    }
+
     // issueText names the worst broken collector in a few words, or '' when
     // everything works. It is the only coloured text a row carries.
     function issueText(provs) {
+      const rank = (r) => (isAutoCookiePause(r) ? SEVERITY.indexOf('warning') : SEVERITY.indexOf(r.status));
       const r = runsForProviders(provs).filter((x) => BROKEN.includes(x.status))
-        .sort((a, b) => SEVERITY.indexOf(a.status) - SEVERITY.indexOf(b.status))[0];
+        .sort((a, b) => rank(a) - rank(b))[0];
       if (!r) return null;
       if (r.provider === 'antigravity' && r.status === 'unconfigured' && ideOffline() && provs.includes('antigravity')) {
         return { status: 'unconfigured', text: 'IDE not running' };
       }
       const who = provs.length > 1 ? `${titleOfProvider(r.provider).replace(/^(Google|GCP)\s+/i, '')} ` : '';
+      if (isAutoCookiePause(r)) {
+        const text = `${who}cookie paused`;
+        return { status: 'warning', text: text.charAt(0).toUpperCase() + text.slice(1) };
+      }
       const text = r.status === 'expired_auth'
         ? `${who}sign-in expired`
         : r.status === 'unconfigured'
@@ -817,14 +838,18 @@
       const list = provs.map((p) => runs.find((r) => r.provider === p) || { provider: p, status: 'idle' });
       const lines = list.map((r) => {
         const name = provs.length > 1 ? titleOfProvider(r.provider) : 'Collector';
+        const autoCookie = isAutoCookiePause(r);
         const broken = BROKEN.includes(r.status);
+        const dotClass = autoCookie ? 'warning' : r.status;
         const when = r.last_run ? fmtAgo(r.last_run) : (STATE_TEXT[r.status] || '');
-        const right = broken
-          ? `<button class="sx-health-fix is-${esc(r.status)}" type="button" data-nav="${esc(id)}/connection">${r.provider === 'antigravity' && r.status === 'unconfigured' && ideOffline() ? 'Sign in' : FIX_TEXT[r.status]} ›</button>`
-          : `<span class="sx-health-time">${esc(r.status === 'running' ? 'Refreshing' : when)}</span>`;
+        const right = autoCookie
+          ? '<span class="sx-health-time">Auto-recovers</span>'
+          : broken
+            ? `<button class="sx-health-fix is-${esc(r.status)}" type="button" data-nav="${esc(id)}/connection">${r.provider === 'antigravity' && r.status === 'unconfigured' && ideOffline() ? 'Sign in' : FIX_TEXT[r.status]} ›</button>`
+            : `<span class="sx-health-time">${esc(r.status === 'running' ? 'Refreshing' : when)}</span>`;
         return `
           <div class="sx-health-line${broken ? ' is-broken' : ''}">
-            <span class="sx-dot ${esc(r.status)}"></span>
+            <span class="sx-dot ${esc(dotClass)}"></span>
             <span class="sx-health-name">${esc(name)}</span>
             ${right}
             ${healthMessage(r)}
@@ -836,7 +861,12 @@
     // healthMessage is the error under a broken collector. "Not configured"
     // needs no words, except a closed IDE, which says what to do.
     function healthMessage(r) {
-      if (!BROKEN.includes(r.status) || !r.error) return '';
+      if (!BROKEN.includes(r.status)) return '';
+      if (isAutoCookiePause(r)) {
+        const text = 'Waiting for Chrome to refresh your Google session — open any Google page in Chrome to update automatically.';
+        return `<span class="sx-health-msg" title="${esc(text)}">${esc(text)}</span>`;
+      }
+      if (!r.error) return '';
       let text = r.error;
       if (r.status === 'unconfigured') {
         if (!(r.provider === 'antigravity' && ideOffline())) return '';

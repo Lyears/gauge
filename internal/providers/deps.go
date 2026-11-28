@@ -36,6 +36,26 @@ type Provider interface {
 	Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error)
 }
 
+// Recoverable is implemented by collectors whose expired credentials can be
+// refreshed outside Gauge (such as Chrome rotating Google session cookies).
+// HasFreshCredentials must only inspect local state and never hit upstream.
+type Recoverable interface {
+	HasFreshCredentials(ctx context.Context, d *Deps) bool
+}
+
+type manualRefreshKey struct{}
+
+// WithManualRefresh marks a collection context as user-initiated, allowing
+// paused session collectors to probe upstream once instead of short-circuiting.
+func WithManualRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, manualRefreshKey{}, true)
+}
+
+func isManualRefresh(ctx context.Context) bool {
+	v, _ := ctx.Value(manualRefreshKey{}).(bool)
+	return v
+}
+
 // Deps is the dependency bundle handed to every Collect call. It carries a
 // shared HTTP client (routed by the proxy setting), the resolver behind it and
 // a token cache.
@@ -138,13 +158,15 @@ func NewDeps(st *store.Store, logger *log.Logger) *Deps {
 	return d
 }
 
+// UsesBrowserCookies reports whether local Chrome cookie reading is active.
+func (d *Deps) UsesBrowserCookies(ctx context.Context) bool {
+	return d.browser != nil && d.SettingDefault(ctx, "browser_cookies", "chrome") == "chrome"
+}
+
 // BrowserCookies returns a Cookie header for the domain, using the local Chrome
 // profile when the operator enabled it. Nothing is persisted.
 func (d *Deps) BrowserCookies(ctx context.Context, domain string, names []string) (string, bool) {
-	if d.browser == nil {
-		return "", false
-	}
-	if d.SettingDefault(ctx, "browser_cookies", "chrome") != "chrome" {
+	if !d.UsesBrowserCookies(ctx) {
 		return "", false
 	}
 	header, err := d.browser.Header(domain, names)

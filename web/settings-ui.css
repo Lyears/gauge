@@ -199,6 +199,7 @@
 .sx-sub-issue { font-weight: 550; }
 .sx-sub-issue.is-expired_auth,
 .sx-sub-issue.is-error { color: var(--danger); }
+.sx-sub-issue.is-warning,
 .sx-sub-issue.is-unconfigured { color: var(--warn); }
 
 .sx-chev { flex: none; color: var(--faint); opacity: 0.65; }

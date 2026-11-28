@@ -47,9 +47,13 @@ func (Colab) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error) {
 		return nil, fmt.Errorf("%w: no cookie; enable browser cookies or paste colab_cookie", ErrNotConfigured)
 	}
 
-	// A rejected session pauses polling until a new cookie appears.
-	if d.Setting(ctx, "colab_auth_state") == "expired" {
+	// A rejected session pauses automatic polling until a new cookie appears;
+	// manual refreshes probe upstream once so the user can test recovery now.
+	if !isManualRefresh(ctx) && d.Setting(ctx, "colab_auth_state") == "expired" {
 		if d.Setting(ctx, "colab_cookie_fp") == shortFingerprint(cookie) {
+			if d.UsesBrowserCookies(ctx) {
+				return nil, fmt.Errorf("%w: waiting for Chrome to refresh Google session", ErrExpiredAuth)
+			}
 			return nil, fmt.Errorf("%w: session paused, update the cookie", ErrExpiredAuth)
 		}
 		_ = d.Store.Delete(ctx, "colab_auth_state")
@@ -86,9 +90,16 @@ func (Colab) Collect(ctx context.Context, d *Deps) ([]model.Snapshot, error) {
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
+		if d.Setting(ctx, "colab_auth_state") != "" {
+			_ = d.Store.Delete(ctx, "colab_auth_state")
+			_ = d.Store.Delete(ctx, "colab_cookie_fp")
+		}
 	case http.StatusUnauthorized, http.StatusForbidden:
 		_ = d.Store.Set(ctx, "colab_auth_state", "expired")
 		_ = d.Store.Set(ctx, "colab_cookie_fp", shortFingerprint(cookie))
+		if d.UsesBrowserCookies(ctx) {
+			return nil, fmt.Errorf("%w: waiting for Chrome to refresh Google session (HTTP %d)", ErrExpiredAuth, resp.StatusCode)
+		}
 		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrExpiredAuth, resp.StatusCode, snippet(body))
 	case http.StatusTooManyRequests:
 		return nil, fmt.Errorf("%w: HTTP 429: %s", ErrRateLimited, snippet(body))
@@ -188,6 +199,16 @@ func sapisidAuth(cookieHeader, origin string) (string, error) {
 	}
 	return fmt.Sprintf("SAPISIDHASH %d_%s SAPISID1PHASH %d_%s SAPISID3PHASH %d_%s",
 		ts, hash(sapisid), ts, hash(firstParty), ts, hash(thirdParty)), nil
+}
+
+// HasFreshCredentials reports whether a paused Colab session now sees a new
+// cookie (for example after Chrome rotated Google's session cookies).
+func (Colab) HasFreshCredentials(ctx context.Context, d *Deps) bool {
+	if d.Setting(ctx, "colab_auth_state") != "expired" {
+		return false
+	}
+	cookie := colabCookie(ctx, d)
+	return cookie != "" && d.Setting(ctx, "colab_cookie_fp") != shortFingerprint(cookie)
 }
 
 // colabCookie prefers the live browser session over a pasted cookie.
