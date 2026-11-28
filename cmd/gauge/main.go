@@ -61,6 +61,7 @@ func main() {
 	var tray *application.SystemTray
 	var ui *application.App
 	a, err := app.New(ctx, app.Config{
+		DataDir:          dataDir,
 		DBPath:           filepath.Join(dataDir, "quota.db"),
 		KeyPath:          filepath.Join(dataDir, "gauge.key"),
 		Logger:           logger,
@@ -225,10 +226,16 @@ func main() {
 		presentPopover(tray, popover, ensureConfigured, 90*time.Millisecond)
 	})
 
-	// On a fresh install (no snapshots or saved settings yet), open the popover
-	// once the menu bar icon is ready so the user sees where Gauge lives instead
-	// of wondering whether launching the app did anything.
-	if freshInstall {
+	// On a fresh install (no snapshots or saved settings yet) or when
+	// relaunching from an in-place auto-update while the popover was open,
+	// open the popover once the menu bar icon is ready.
+	reopenAfterUpdate := false
+	if handoff := a.Updater.PeekStartupHandoff(); handoff != nil {
+		if open, _ := handoff.AppState["popover_open"].(bool); open {
+			reopenAfterUpdate = true
+		}
+	}
+	if freshInstall || reopenAfterUpdate {
 		ui.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 			go func() {
 				time.Sleep(350 * time.Millisecond)

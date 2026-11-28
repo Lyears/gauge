@@ -5,13 +5,16 @@ package updater
 import (
 	"context"
 	"errors"
-	"log"
 )
 
 func detectSelfAppBundle() (string, bool) {
 	return "", false
 }
 
-func installAndRestart(_ context.Context, _, _, _ string, _ func(), _ *log.Logger) error {
+func extractAndVerifyBundle(_ context.Context, _, _, _, _, _ string) (string, error) {
+	return "", errors.New("automatic self-update is only supported for the macOS app bundle")
+}
+
+func spawnDetachedApplyHelper(_ int, _, _, _, _ string) error {
 	return errors.New("automatic self-update is only supported for the macOS app bundle")
 }

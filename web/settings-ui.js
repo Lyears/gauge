@@ -163,6 +163,7 @@
     let route = null; // parsed route object, or null for Level 1 index
     let navStack = []; // serialized routes for stack back()
     let editing = null; // secret key currently being edited
+    let oauthInFlight = 0; // active browser OAuth handshakes
     let confirmRemove = false;
     let pendingDir = null; // 'fwd' | 'back' | null
 
@@ -2154,14 +2155,22 @@
         toast('Finish sign-in in your browser');
         // The callback decides the slot (an account Gauge already shows keeps
         // its own) and says what it did; report that, not a guess.
+        oauthInFlight += 1;
         let ticks = 0;
+        let finished = false;
+        const stopOAuth = (timer) => {
+          if (finished) return;
+          finished = true;
+          clearInterval(timer);
+          oauthInFlight = Math.max(0, oauthInFlight - 1);
+        };
         const timer = setInterval(async () => {
           let st = null;
           try {
             st = await api(`/api/oauth/status?state=${encodeURIComponent(res.state || '')}`);
           } catch (_) { /* keep polling */ }
           if (st && st.done) {
-            clearInterval(timer);
+            stopOAuth(timer);
             if (!st.ok) {
               toast(`Sign-in failed: ${st.message}`);
               await reloadSection();
@@ -2183,7 +2192,7 @@
             setTimeout(async () => { await reloadSection(); if (opts.onSaved) opts.onSaved(); }, 4000);
             return;
           }
-          if (++ticks >= 120) clearInterval(timer);
+          if (++ticks >= 120) stopOAuth(timer);
         }, 1500);
       } catch (err) {
         toast(`Sign-in failed: ${err.message}`);
@@ -2197,7 +2206,14 @@
       await runtime.Browser.OpenURL(url);
     }
 
-    return { open, back, reload: reloadSection, refreshCurrent, current: () => serializeRoute(route) };
+    return {
+      open,
+      back,
+      reload: reloadSection,
+      refreshCurrent,
+      current: () => serializeRoute(route),
+      isBusy: () => Boolean(editing) || oauthInFlight > 0,
+    };
   }
 
   window.GaugeSettings = { create };

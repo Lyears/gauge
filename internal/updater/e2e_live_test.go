@@ -31,6 +31,7 @@ func TestLiveUpdateBootstrapsCopy(t *testing.T) {
 
 	m := New(Config{
 		CurrentVersion: "0.0.0",
+		DataDir:        t.TempDir(),
 		CacheDir:       cacheDir,
 		Logger:         log.New(os.Stderr, "e2e: ", 0),
 		EnableApply:    true,
@@ -53,13 +54,16 @@ func TestLiveUpdateBootstrapsCopy(t *testing.T) {
 	for time.Now().Before(deadline) {
 		st = m.Status()
 		t.Logf("apply: state=%s progress=%d err=%q", st.State, st.Progress, st.Error)
-		if st.State == StateInstalling || st.State == StateError {
+		if st.State == StateReadyToRestart || st.State == StateError {
 			break
 		}
 		time.Sleep(2 * time.Second)
 	}
-	if st.State != StateInstalling {
-		t.Fatalf("apply did not reach installing: %+v", st)
+	if st.State != StateReadyToRestart {
+		t.Fatalf("apply did not reach ready_to_restart: %+v", st)
+	}
+	if err := m.CommitRestart(map[string]any{"popover_open": false}); err != nil {
+		t.Fatalf("commit restart: %v", err)
 	}
 	// The helper swaps after this process exits, so the verdict is read from
 	// the bundle afterwards -- by version, the only thing users see:

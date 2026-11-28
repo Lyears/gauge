@@ -708,7 +708,7 @@ func (a *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.updater.CheckManual(r.Context()))
 }
 
-// handleUpdateApply starts the background download, verification, and silent restart.
+// handleUpdateApply starts the background download, verification, and staging.
 func (a *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	if a.updater == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater unavailable"})
@@ -719,4 +719,49 @@ func (a *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, a.updater.Status())
+}
+
+// handleUpdateCommit persists the frontend handoff snapshot, spawns the
+// detached atomic-swap helper, and triggers graceful shutdown.
+func (a *Server) handleUpdateCommit(w http.ResponseWriter, r *http.Request) {
+	if a.updater == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater unavailable"})
+		return
+	}
+	var appState map[string]any
+	if r.Body != nil {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			return
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed != "" {
+			var body map[string]any
+			if err := json.Unmarshal([]byte(trimmed), &body); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+				return
+			}
+			if nested, ok := body["app_state"].(map[string]any); ok {
+				appState = nested
+			} else {
+				appState = body
+			}
+		}
+	}
+	if err := a.updater.CommitRestart(appState); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, a.updater.Status())
+}
+
+// handleUpdateHandoff consumes and returns the one-shot post-update handoff
+// payload captured before restart, or null if none exists.
+func (a *Server) handleUpdateHandoff(w http.ResponseWriter, r *http.Request) {
+	if a.updater == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"handoff": nil})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"handoff": a.updater.TakeStartupHandoff()})
 }

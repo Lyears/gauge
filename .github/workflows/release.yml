@@ -60,6 +60,21 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: generate signed update manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 scripts/generate-update-manifest.py \
+            --app gauge \
+            --repo "${{ github.repository }}" \
+            --tag "${GITHUB_REF_NAME}" \
+            --version "${version}" \
+            --bundle-id com.abcdlsj.gauge \
+            --bundle-name Gauge.app \
+            --min-os 13.0 \
+            --out-dir dist \
+            --asset "darwin-universal=dist/Gauge-${version}-macos-universal.zip"
       - name: checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: create release

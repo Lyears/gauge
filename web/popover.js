@@ -813,27 +813,75 @@ if (typeof ResizeObserver === 'function') {
 
 /* ---------- auto-update ---------- */
 
+const SMART_AUTO_RESTART_WINDOW_MS = 8000;
+const RECENT_INPUT_GUARD_MS = 2000;
+
 let updateState = null;
 let updatePollTimer = null;
 let lastUpdateErr = '';
+let updateClickedAt = null;
+let lastInputAt = 0;
+let updateCommitting = false;
+
+window.addEventListener('keydown', () => { lastInputAt = Date.now(); }, true);
+
+function isInputFocused() {
+  const el = document.activeElement;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+}
+
+function isUserBusyForAutoRestart() {
+  if (settingsUI.isBusy && settingsUI.isBusy()) return true;
+  if (isInputFocused()) return true;
+  return false;
+}
+
+function captureHandoffState() {
+  const settingsOpen = document.body.classList.contains('settings-open');
+  const scroller = settingsOpen ? $('#settings-root') : $('#pop-body');
+  return {
+    popover_open: !document.hidden,
+    settings_open: settingsOpen,
+    settings_route: settingsOpen && settingsUI.current ? settingsUI.current() : '',
+    scroll_top: scroller ? Math.round(scroller.scrollTop) : 0,
+  };
+}
 
 function renderUpdatePill(u) {
   const pill = $('#update-pill');
   if (!pill) return;
 
-  const show = Boolean(u && (u.available || u.state === 'downloading' || u.state === 'installing'));
+  const state = updateCommitting ? 'installing' : (u && u.state) || 'idle';
+  const show = Boolean(
+    u && (
+      u.available
+      || state === 'downloading'
+      || state === 'verifying'
+      || state === 'ready_to_restart'
+      || state === 'installing'
+    ),
+  );
   pill.hidden = !show;
   if (!show) return;
 
-  const busy = u.state === 'downloading' || u.state === 'installing';
+  const busy = state === 'downloading' || state === 'verifying' || state === 'installing';
   pill.classList.toggle('is-busy', busy);
+  pill.classList.toggle('is-ready', state === 'ready_to_restart');
   pill.disabled = busy;
 
-  if (u.state === 'downloading') {
+  if (state === 'downloading') {
     const pct = Math.max(0, Math.min(99, Number(u.progress) || 0));
     pill.textContent = `↓ ${pct}%`;
     pill.title = `Downloading v${u.latest} (${pct}%)`;
-  } else if (u.state === 'installing') {
+  } else if (state === 'verifying') {
+    pill.textContent = '↓ 99%';
+    pill.title = `Verifying signature for v${u.latest}…`;
+  } else if (state === 'ready_to_restart') {
+    pill.textContent = `↻ ${u.latest}`;
+    pill.title = `v${u.latest} ready — click to restart cleanly`;
+  } else if (state === 'installing') {
     pill.textContent = 'restarting…';
     pill.title = `Installing v${u.latest} and restarting…`;
   } else {
@@ -844,11 +892,29 @@ function renderUpdatePill(u) {
   }
   pill.setAttribute('aria-label', pill.title);
 
-  if (u.state === 'error' && u.error && u.error !== lastUpdateErr) {
+  if (state === 'error' && u.error && u.error !== lastUpdateErr) {
     lastUpdateErr = u.error;
     toast(`Update failed: ${u.error}`);
-  } else if (u.state !== 'error') {
+  } else if (state !== 'error') {
     lastUpdateErr = '';
+  }
+}
+
+async function commitUpdateRestart() {
+  if (updateCommitting) return;
+  updateCommitting = true;
+  if (updateState) renderUpdatePill({ ...updateState, state: 'installing' });
+  try {
+    const next = await api('/api/update/commit', {
+      method: 'POST',
+      body: JSON.stringify({ app_state: captureHandoffState() }),
+    });
+    updateState = next;
+    renderUpdatePill(next);
+  } catch (err) {
+    updateCommitting = false;
+    if (updateState) renderUpdatePill(updateState);
+    toast(`Restart paused: ${err.message}`);
   }
 }
 
@@ -862,17 +928,74 @@ async function pollUpdate() {
     const u = await api('/api/update');
     updateState = u;
     renderUpdatePill(u);
-    const busy = u && (u.state === 'downloading' || u.state === 'installing');
+
+    if (u && u.state === 'ready_to_restart' && !updateCommitting) {
+      const withinWindow = updateClickedAt !== null && (Date.now() - updateClickedAt) <= SMART_AUTO_RESTART_WINDOW_MS;
+      const recentlyTyped = (Date.now() - lastInputAt) < RECENT_INPUT_GUARD_MS;
+      if (withinWindow && !recentlyTyped && !isUserBusyForAutoRestart()) {
+        updateClickedAt = null;
+        void commitUpdateRestart();
+        return;
+      }
+    }
+
+    const busy = u && (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing');
     scheduleUpdatePoll(busy);
   } catch {
     scheduleUpdatePoll(false);
   }
 }
 
+async function restoreUpdateHandoff() {
+  try {
+    const res = await api('/api/update/handoff');
+    const h = res && res.handoff;
+    if (!h) return;
+    const st = h.app_state || {};
+    if (st.settings_open && !settingsParam) {
+      await openSettings(st.settings_route || undefined);
+      if (st.scroll_top > 0) {
+        const scroller = $('#settings-root');
+        if (scroller) {
+          requestAnimationFrame(() => {
+            scroller.scrollTop = st.scroll_top;
+            syncScrollDepth();
+          });
+        }
+      }
+    } else if (st.scroll_top > 0) {
+      const targetScroll = st.scroll_top;
+      requestAnimationFrame(() => {
+        const scroller = $('#pop-body');
+        if (scroller) {
+          scroller.scrollTop = targetScroll;
+          syncScrollDepth();
+        }
+      });
+    }
+    if (h.to_version) {
+      toast(`Updated to v${h.to_version}`);
+    }
+  } catch {
+    /* non-critical */
+  }
+}
+
 $('#update-pill')?.addEventListener('click', async () => {
   const u = updateState;
-  if (!u || !u.available) return;
-  if (u.state === 'downloading' || u.state === 'installing') return;
+  if (!u || updateCommitting) return;
+  if (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing') return;
+
+  if (u.state === 'ready_to_restart') {
+    if (settingsUI.isBusy && settingsUI.isBusy()) {
+      toast('Finish editing or sign-in before restarting');
+      return;
+    }
+    await commitUpdateRestart();
+    return;
+  }
+
+  if (!u.available) return;
 
   if (!u.can_apply) {
     if (u.release_url) window.open(u.release_url, '_blank', 'noopener');
@@ -881,11 +1004,13 @@ $('#update-pill')?.addEventListener('click', async () => {
 
   try {
     lastUpdateErr = '';
+    updateClickedAt = Date.now();
     const next = await api('/api/update/apply', { method: 'POST' });
     updateState = next;
     renderUpdatePill(next);
     scheduleUpdatePoll(true);
   } catch (err) {
+    updateClickedAt = null;
     toast(`Update failed: ${err.message}`);
   }
 });
@@ -898,7 +1023,7 @@ if (settingsParam) {
   document.body.classList.add('settings-open');
   openSettings(settingsParam === '1' ? undefined : settingsParam);
 }
-load();
+load().then(restoreUpdateHandoff);
 pollUpdate();
 setInterval(load, 20000);
 setInterval(refreshTickers, 1000);

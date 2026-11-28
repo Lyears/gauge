@@ -6,6 +6,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 // Config describes one instance of the dashboard.
 type Config struct {
+	DataDir string
 	DBPath  string
 	KeyPath string
 	Logger  *log.Logger
@@ -74,9 +76,14 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		providers.OpenDesign{},
 	}, cfg.Logger)
 
+	dataDir := cfg.DataDir
+	if dataDir == "" && cfg.DBPath != "" {
+		dataDir = filepath.Dir(cfg.DBPath)
+	}
 	upd := updater.New(updater.Config{
 		CurrentVersion: cfg.Version,
 		ClientFactory:  deps.Proxy.Client,
+		DataDir:        dataDir,
 		Logger:         cfg.Logger,
 		OnQuit:         cfg.OnQuit,
 		EnableApply:    cfg.EnableAutoUpdate,
@@ -114,6 +121,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	mux.HandleFunc("GET /api/update", s.handleUpdate)
 	mux.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
 	mux.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
+	mux.HandleFunc("POST /api/update/commit", s.handleUpdateCommit)
+	mux.HandleFunc("GET /api/update/handoff", s.handleUpdateHandoff)
 	mux.HandleFunc("GET /api/proxy", s.handleProxy)
 	mux.HandleFunc("POST /api/proxy/test", s.handleProxyTest)
 	mux.HandleFunc("GET /api/avatar/{slot}", s.handleAvatar)
