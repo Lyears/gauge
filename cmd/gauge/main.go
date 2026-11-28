@@ -207,6 +207,8 @@ func main() {
 	tray.SetTooltip("Gauge")
 	tray.AttachWindow(popover).WindowOffset(6)
 
+	ensureConfigured := attachPopoverWebViewConfig(ui, popover)
+
 	menu := ui.NewMenu()
 	menu.Add("Refresh now").OnClick(func(*application.Context) {
 		go a.Engine.RefreshAll(ctx)
@@ -217,6 +219,12 @@ func main() {
 	})
 	tray.SetMenu(menu)
 
+	// Reopening Gauge from Raycast / Spotlight while it runs in the menu bar
+	// expands and foregrounds the popover instead of silently doing nothing.
+	ui.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
+		presentPopover(tray, popover, ensureConfigured, 90*time.Millisecond)
+	})
+
 	// On a fresh install (no snapshots or saved settings yet), open the popover
 	// once the menu bar icon is ready so the user sees where Gauge lives instead
 	// of wondering whether launching the app did anything.
@@ -224,7 +232,7 @@ func main() {
 		ui.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 			go func() {
 				time.Sleep(350 * time.Millisecond)
-				tray.ShowWindow()
+				presentPopover(tray, popover, ensureConfigured, 120*time.Millisecond)
 			}()
 		})
 	}
