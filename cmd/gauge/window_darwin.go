@@ -126,15 +126,23 @@ static int gaugeConfigurePopoverWebView(void *nsWindowPtr, int *refreshUnlockedO
 	}
 }
 
-// Activates the accessory app and orders the popover front so Raycast/Spotlight
-// dismissal does not steal focus back to the previous app.
+static void gaugeActivateApp(void) {
+	if ([NSApp respondsToSelector:@selector(activate)]) {
+		[NSApp activate];
+	} else {
+		[NSApp activateIgnoringOtherApps:YES];
+	}
+}
+
+// Activates the accessory app using macOS 14+ Cooperative Activation (with legacy fallback)
+// and orders the popover front cleanly.
 static int gaugeActivatePopover(void *nsWindowPtr) {
 	if (!nsWindowPtr || ![NSThread isMainThread]) {
 		return 0;
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
-		[NSApp activateIgnoringOtherApps:YES];
+		gaugeActivateApp();
 		[window makeKeyAndOrderFront:nil];
 		return 1;
 	}
@@ -149,7 +157,7 @@ static int gaugeActivatePopoverIfVisible(void *nsWindowPtr) {
 		if (![window isVisible]) {
 			return 0;
 		}
-		[NSApp activateIgnoringOtherApps:YES];
+		gaugeActivateApp();
 		[window makeKeyAndOrderFront:nil];
 		return 1;
 	}
@@ -233,7 +241,9 @@ static void gaugeProbeWebViewOverscrollDisable(
 }
 
 static void gaugeProbeActivationSelectors(int *appRespondsOut, int *winRespondsOut) {
-	*appRespondsOut = [[NSApplication class] instancesRespondToSelector:@selector(activateIgnoringOtherApps:)] ? 1 : 0;
+	BOOL hasActivate = [[NSApplication class] instancesRespondToSelector:@selector(activate)] ||
+		[[NSApplication class] instancesRespondToSelector:@selector(activateIgnoringOtherApps:)];
+	*appRespondsOut = hasActivate ? 1 : 0;
 	*winRespondsOut = [[NSWindow class] instancesRespondToSelector:@selector(makeKeyAndOrderFront:)] ? 1 : 0;
 }
 */
