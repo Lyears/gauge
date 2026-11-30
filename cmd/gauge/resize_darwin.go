@@ -9,6 +9,7 @@ package main
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #include <dispatch/dispatch.h>
+#include <math.h>
 #include <stdlib.h>
 
 typedef struct {
@@ -30,12 +31,16 @@ static void gaugeResizeOnMain(void *ctx) {
 		NSRect cur = [win frame];
 		CGFloat top = NSMaxY(cur);
 		NSRect target = NSMakeRect(cur.origin.x, top - (CGFloat)h, (CGFloat)w, (CGFloat)h);
-		if (NSEqualRects(cur, target)) {
+		if (fabs(cur.origin.x - target.origin.x) < 0.5 &&
+			fabs(cur.origin.y - target.origin.y) < 0.5 &&
+			fabs(cur.size.width - target.size.width) < 0.5 &&
+			fabs(cur.size.height - target.size.height) < 0.5) {
 			return;
 		}
 		BOOL reduceMotion = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
 		if (![win isVisible] || reduceMotion) {
 			[win setFrame:target display:YES animate:NO];
+			[win invalidateShadow];
 			return;
 		}
 		[NSAnimationContext runAnimationGroup:^(NSAnimationContext *animCtx) {
@@ -43,7 +48,9 @@ static void gaugeResizeOnMain(void *ctx) {
 			animCtx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
 			animCtx.allowsImplicitAnimation = YES;
 			[[win animator] setFrame:target display:YES];
-		} completionHandler:nil];
+		} completionHandler:^{
+			[win invalidateShadow];
+		}];
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/abcdlsj/gauge/internal/app"
@@ -106,6 +107,7 @@ func main() {
 		popoverMaxHeight = 780
 	)
 	var popover *application.WebviewWindow
+	var fitMu sync.Mutex
 	fittedHeight := initialPopoverHeight
 
 	fitHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,9 +124,14 @@ func main() {
 		if payload.Height > popoverMaxHeight {
 			payload.Height = popoverMaxHeight
 		}
-		if popover != nil && payload.Height != fittedHeight {
+		fitMu.Lock()
+		changed := popover != nil && payload.Height != fittedHeight
+		if changed {
 			fittedHeight = payload.Height
 			resizePopover(popover, popoverWidth, payload.Height)
+		}
+		fitMu.Unlock()
+		if changed {
 			logger.Printf("popover content height -> %d", payload.Height)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -192,6 +199,13 @@ func main() {
 		HideOnEscape:    true,
 		HideOnFocusLost: true,
 		URL:             "/popover",
+		Mac: application.MacWindow{
+			WindowLevel: application.MacWindowLevelPopUpMenu,
+			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
+				application.MacWindowCollectionBehaviorFullScreenAuxiliary |
+				application.MacWindowCollectionBehaviorStationary |
+				application.MacWindowCollectionBehaviorIgnoresCycle,
+		},
 	})
 
 	popover.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

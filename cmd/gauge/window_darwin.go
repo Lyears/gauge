@@ -106,6 +106,45 @@ static int gaugeDisableWebViewOverscroll(WKWebView *webView) {
 	return applied;
 }
 
+static NSWindowCollectionBehavior gaugePopoverCollectionBehavior(void) {
+	return NSWindowCollectionBehaviorCanJoinAllSpaces |
+		NSWindowCollectionBehaviorFullScreenAuxiliary |
+		NSWindowCollectionBehaviorStationary |
+		NSWindowCollectionBehaviorIgnoresCycle;
+}
+
+// Enforces fullscreen-space overlay behavior and disables DocumentWindow
+// zoom/fade animation so the menubar popover snaps cleanly.
+static int gaugeEnforcePopoverWindowProperties(NSWindow *window, BOOL invalidateShadow) {
+	if (!window) {
+		return 0;
+	}
+	NSWindowCollectionBehavior desired = gaugePopoverCollectionBehavior();
+	BOOL changed = NO;
+	if ([window collectionBehavior] != desired) {
+		[window setCollectionBehavior:desired];
+		changed = YES;
+	}
+	if ([window animationBehavior] != NSWindowAnimationBehaviorNone) {
+		[window setAnimationBehavior:NSWindowAnimationBehaviorNone];
+		changed = YES;
+	}
+	if (invalidateShadow || changed) {
+		[window invalidateShadow];
+	}
+	return 1;
+}
+
+static int gaugeEnsurePopoverWindowProperties(void *nsWindowPtr) {
+	if (!nsWindowPtr || ![NSThread isMainThread]) {
+		return 0;
+	}
+	@autoreleasepool {
+		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
+		return gaugeEnforcePopoverWindowProperties(window, NO);
+	}
+}
+
 static int gaugeConfigurePopoverWebView(void *nsWindowPtr, int *refreshUnlockedOut, int *overscrollAppliedOut) {
 	if (refreshUnlockedOut) *refreshUnlockedOut = 0;
 	if (overscrollAppliedOut) *overscrollAppliedOut = 0;
@@ -114,6 +153,7 @@ static int gaugeConfigurePopoverWebView(void *nsWindowPtr, int *refreshUnlockedO
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
+		gaugeEnforcePopoverWindowProperties(window, YES);
 		WKWebView *webView = gaugeFindWebView(window);
 		if (!webView) {
 			return 0;
@@ -134,6 +174,10 @@ static void gaugeActivateApp(void) {
 	}
 }
 
+static BOOL gaugeShouldSkipActivation(BOOL isVisible, BOOL appActive, BOOL winKey) {
+	return !isVisible || (appActive && winKey);
+}
+
 // Activates the accessory app using macOS 14+ Cooperative Activation (with legacy fallback)
 // and orders the popover front cleanly.
 static int gaugeActivatePopover(void *nsWindowPtr) {
@@ -142,6 +186,10 @@ static int gaugeActivatePopover(void *nsWindowPtr) {
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
+		gaugeEnforcePopoverWindowProperties(window, NO);
+		if ([window isVisible] && [NSApp isActive] && [window isKeyWindow]) {
+			return 0;
+		}
 		gaugeActivateApp();
 		[window makeKeyAndOrderFront:nil];
 		return 1;
@@ -154,7 +202,7 @@ static int gaugeActivatePopoverIfVisible(void *nsWindowPtr) {
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
-		if (![window isVisible]) {
+		if (gaugeShouldSkipActivation([window isVisible], [NSApp isActive], [window isKeyWindow])) {
 			return 0;
 		}
 		gaugeActivateApp();
@@ -246,6 +294,41 @@ static void gaugeProbeActivationSelectors(int *appRespondsOut, int *winRespondsO
 	*appRespondsOut = hasActivate ? 1 : 0;
 	*winRespondsOut = [[NSWindow class] instancesRespondToSelector:@selector(makeKeyAndOrderFront:)] ? 1 : 0;
 }
+
+static void gaugeProbePopoverWindowProperties(
+	int *animNoneOut,
+	int *hasAllSpacesOut,
+	int *hasFullScreenAuxOut,
+	int *hasStationaryOut,
+	int *hasIgnoresCycleOut,
+	int *hiddenActivateOut
+) {
+	@autoreleasepool {
+		NSWindow *w = [[NSWindow alloc]
+			initWithContentRect:NSMakeRect(0, 0, 372, 480)
+			styleMask:NSWindowStyleMaskBorderless
+			backing:NSBackingStoreBuffered
+			defer:NO];
+		// Start with Wails' default FullScreenPrimary to verify replacement.
+		[w setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
+		[w setAnimationBehavior:NSWindowAnimationBehaviorDocumentWindow];
+		gaugeEnforcePopoverWindowProperties(w, YES);
+
+		NSWindowCollectionBehavior cb = [w collectionBehavior];
+		*animNoneOut = ([w animationBehavior] == NSWindowAnimationBehaviorNone) ? 1 : 0;
+		*hasAllSpacesOut = ((cb & NSWindowCollectionBehaviorCanJoinAllSpaces) != 0) ? 1 : 0;
+		*hasFullScreenAuxOut = ((cb & NSWindowCollectionBehaviorFullScreenAuxiliary) != 0 &&
+			(cb & NSWindowCollectionBehaviorFullScreenPrimary) == 0) ? 1 : 0;
+		*hasStationaryOut = ((cb & NSWindowCollectionBehaviorStationary) != 0) ? 1 : 0;
+		*hasIgnoresCycleOut = ((cb & NSWindowCollectionBehaviorIgnoresCycle) != 0) ? 1 : 0;
+		*hiddenActivateOut = gaugeActivatePopoverIfVisible((__bridge void *)w);
+		[w release];
+	}
+}
+
+static int gaugeProbeShouldSkipActivation(int isVisible, int appActive, int winKey) {
+	return gaugeShouldSkipActivation(isVisible != 0, appActive != 0, winKey != 0) ? 1 : 0;
+}
 */
 import "C"
 
@@ -265,6 +348,13 @@ func configureNativePopoverWebView(nativeWindow unsafe.Pointer) (found, refreshU
 	var unlocked, overscroll C.int
 	ok := C.gaugeConfigurePopoverWebView(nativeWindow, &unlocked, &overscroll)
 	return ok != 0, unlocked != 0, int(overscroll)
+}
+
+func ensureNativePopoverWindowProperties(nativeWindow unsafe.Pointer) bool {
+	if nativeWindow == nil {
+		return false
+	}
+	return C.gaugeEnsurePopoverWindowProperties(nativeWindow) != 0
 }
 
 func activateNativePopover(nativeWindow unsafe.Pointer) bool {
@@ -314,21 +404,58 @@ func probeActivationSelectors() (appResponds, winResponds bool) {
 	return appOK != 0, winOK != 0
 }
 
+type popoverWindowProbeResult struct {
+	animNone       bool
+	hasAllSpaces   bool
+	hasFullScreen  bool
+	hasStationary  bool
+	hasIgnoreCycle bool
+	hiddenActivate bool
+}
+
+func probePopoverWindowProperties() popoverWindowProbeResult {
+	var animNone, allSpaces, fullScreen, stationary, ignoreCycle, hiddenAct C.int
+	C.gaugeProbePopoverWindowProperties(&animNone, &allSpaces, &fullScreen, &stationary, &ignoreCycle, &hiddenAct)
+	return popoverWindowProbeResult{
+		animNone:       animNone != 0,
+		hasAllSpaces:   allSpaces != 0,
+		hasFullScreen:  fullScreen != 0,
+		hasStationary:  stationary != 0,
+		hasIgnoreCycle: ignoreCycle != 0,
+		hiddenActivate: hiddenAct != 0,
+	}
+}
+
+func probeShouldSkipActivation(isVisible, appActive, winKey bool) bool {
+	b2i := func(v bool) C.int {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return C.gaugeProbeShouldSkipActivation(b2i(isVisible), b2i(appActive), b2i(winKey)) != 0
+}
+
 func attachPopoverWebViewConfig(app *application.App, popover *application.WebviewWindow) func() {
 	var done atomic.Bool
 	applyNow := func() {
-		if done.Load() || popover == nil {
+		if popover == nil {
 			return
 		}
-		found, _, _ := configureNativePopoverWebView(popover.NativeWindow())
+		nw := popover.NativeWindow()
+		if nw == nil {
+			return
+		}
+		if done.Load() {
+			ensureNativePopoverWindowProperties(nw)
+			return
+		}
+		found, _, _ := configureNativePopoverWebView(nw)
 		if found {
 			done.Store(true)
 		}
 	}
 	tryConfigure := func() {
-		if done.Load() {
-			return
-		}
 		application.InvokeAsync(applyNow)
 	}
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
@@ -340,21 +467,31 @@ func attachPopoverWebViewConfig(app *application.App, popover *application.Webvi
 	return applyNow
 }
 
+var popoverPresentGen atomic.Uint64
+
 func presentPopover(tray *application.SystemTray, popover *application.WebviewWindow, ensureConfigured func(), followUpDelay time.Duration) {
 	if tray == nil || popover == nil {
 		return
 	}
+	gen := popoverPresentGen.Add(1)
 	application.InvokeAsync(func() {
 		if ensureConfigured != nil {
 			ensureConfigured()
 		}
 		tray.ShowWindow()
-		activateNativePopover(popover.NativeWindow())
-		popover.Focus()
+		// tray.ShowWindow already positions and orders front; ensure macOS 14+
+		// cooperative activation only if the window is not already active + key.
+		activateNativePopoverIfVisible(popover.NativeWindow())
 	})
 	if followUpDelay > 0 {
 		time.AfterFunc(followUpDelay, func() {
+			if popoverPresentGen.Load() != gen {
+				return
+			}
 			application.InvokeAsync(func() {
+				if popoverPresentGen.Load() != gen {
+					return
+				}
 				activateNativePopoverIfVisible(popover.NativeWindow())
 			})
 		})

@@ -34,7 +34,7 @@ html[data-shell="popover"] body {
 html[data-shell="popover"] .panel {
   display: flex;
   flex-direction: column;
-  height: var(--panel-h, auto);
+  height: 100%;
   max-height: 100%;
   /* app.css styles .panel as a standalone card; inside the popover the window
      is the frame, so drop that padding/margin/radius. */
@@ -43,10 +43,6 @@ html[data-shell="popover"] .panel {
   border-radius: 0;
   background: var(--bg);
   overflow: hidden;
-  transition: height 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-@media (prefers-reduced-motion: reduce) {
-  html[data-shell="popover"] .panel { transition: none; }
 }
 
 /* During height measurement, release every flex/viewport constraint so
@@ -61,7 +57,6 @@ html[data-shell="popover"].is-measuring .panel {
   height: auto !important;
   max-height: none !important;
   overflow: visible !important;
-  transition: none !important;
 }
 html[data-shell="popover"].is-measuring .set-view,
 html[data-shell="popover"].is-measuring .scroll-wrap,

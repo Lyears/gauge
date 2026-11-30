@@ -711,33 +711,46 @@ function syncScrollDepth() {
 }
 
 document.addEventListener('scroll', syncScrollDepth, { capture: true, passive: true });
-// A resize we did not ask for (first show, display change, the menu bar
-// moving) invalidates the measurement; our own resize echoes do not. The
-// debounce keeps the four measurements of a window animation out of it.
+// A genuine external resize (display scale change, menu bar shift) re-measures,
+// while our own AppKit animation frames and settled target echoes are ignored so
+// they never trigger a mid-animation re-measure loop.
 let resizeFitTimer = 0;
 window.addEventListener('resize', () => {
   syncScrollDepth();
-  if (Math.abs(Math.round(window.innerHeight) - lastSentHeight) <= 1) return;
+  if (lastSentHeight > 0 && Math.abs(Math.round(window.innerHeight) - lastSentHeight) <= 1) {
+    finishWindowResize();
+    return;
+  }
+  if (isResizingWindow) return;
   clearTimeout(resizeFitTimer);
-  resizeFitTimer = setTimeout(fitWindow, 120);
+  resizeFitTimer = setTimeout(() => fitWindow(), 120);
 });
 // Scroll events are enough in the webview; the ticker is a cheap backstop for
 // the cases where layout moves without a scroll (late fonts, resized cards).
 setInterval(syncScrollDepth, 1000);
 
-// fitWindow asks the shell to size the popover to the rendered content, gliding
-// both the CSS panel height and the native macOS frame over the same 180ms
-// top-anchored curve. Past POPOVER_MAX_HEIGHT the list or form scrolls inside.
-// An empty or not-yet-painted page still gets a window worth opening: the
-// settings index needs this much before the first measurement is trustworthy.
+// fitWindow asks the shell to size the popover to the rendered content. AppKit's
+// 180ms top-anchored frame animation is the sole animation clock; .panel fills
+// 100% of the window height with no competing CSS height transition. Past
+// POPOVER_MAX_HEIGHT the list or form scrolls inside.
 const POPOVER_MIN_HEIGHT = 320;
 const POPOVER_MAX_HEIGHT = 780;
 const RESIZE_MS = 180;
 
 let fitRaf = 0;
-let hasFitted = false;
+let fitTimer = 0;
 let lastSentHeight = 0;
-let resizeTimer = 0;
+let isResizingWindow = false;
+let resizeSettleTimer = 0;
+
+function finishWindowResize() {
+  if (!isResizingWindow) return;
+  isResizingWindow = false;
+  clearTimeout(resizeSettleTimer);
+  resizeSettleTimer = 0;
+  document.body.classList.remove('is-resizing');
+  syncScrollDepth();
+}
 
 function measureWindowHeight(panel) {
   const root = document.documentElement;
@@ -752,62 +765,65 @@ function measureWindowHeight(panel) {
   // Lifting the cap scrolls the list back to the top; put it back where it was.
   scrollers.forEach((el, i) => { el.scrollTop = offsets[i]; });
 
+  if (content < 1) return null;
   const style = getComputedStyle(body);
   const inset = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-  const windowHeight = Math.max(POPOVER_MIN_HEIGHT, Math.min(POPOVER_MAX_HEIGHT, Math.ceil(content + inset)));
-  return { windowHeight, targetPanelH: Math.max(0, windowHeight - inset) };
+  return Math.max(POPOVER_MIN_HEIGHT, Math.min(POPOVER_MAX_HEIGHT, Math.ceil(content + inset)));
 }
 
-function applyPanelHeight(panel, livePanelH, targetPanelH) {
-  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const animate = hasFitted && !reduced && Math.abs(livePanelH - targetPanelH) >= 0.5;
+function applyWindowHeight() {
+  const panel = document.querySelector('.panel');
+  if (!panel) return;
+  const windowHeight = measureWindowHeight(panel);
+  syncScrollDepth();
+  if (windowHeight == null || windowHeight === lastSentHeight) return;
+  lastSentHeight = windowHeight;
+  if (!document.hidden) {
+    isResizingWindow = true;
+    document.body.classList.add('is-resizing');
+    clearTimeout(resizeSettleTimer);
+    resizeSettleTimer = setTimeout(finishWindowResize, RESIZE_MS + 60);
+  }
+  fetch('/api/ui/height', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ height: windowHeight }),
+  }).catch(() => {});
+}
 
-  panel.style.transition = 'none';
-  if (!animate) {
-    panel.style.setProperty('--panel-h', `${targetPanelH}px`);
-    void panel.offsetHeight;
-    panel.style.transition = '';
-    hasFitted = true;
+function fitWindow({ immediate = false } = {}) {
+  cancelAnimationFrame(fitRaf);
+  fitRaf = 0;
+  clearTimeout(fitTimer);
+  fitTimer = 0;
+  if (immediate) {
+    applyWindowHeight();
     return;
   }
-
-  panel.style.setProperty('--panel-h', `${livePanelH}px`);
-  void panel.offsetHeight;
-  panel.style.transition = '';
-  document.body.classList.add('is-resizing');
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    document.body.classList.remove('is-resizing');
-    syncScrollDepth();
-  }, RESIZE_MS + 30);
-  panel.style.setProperty('--panel-h', `${targetPanelH}px`);
-}
-
-function fitWindow() {
-  cancelAnimationFrame(fitRaf);
+  // Hidden WKWebView windows throttle requestAnimationFrame; use a macrotask so
+  // off-screen updates pre-size the window before the next open.
+  if (document.hidden) {
+    fitTimer = setTimeout(() => {
+      fitTimer = 0;
+      applyWindowHeight();
+    }, 0);
+    return;
+  }
   fitRaf = requestAnimationFrame(() => {
-    const panel = document.querySelector('.panel');
-    if (!panel) return;
-    const livePanelH = hasFitted ? panel.getBoundingClientRect().height : 0;
-    const { windowHeight, targetPanelH } = measureWindowHeight(panel);
-    applyPanelHeight(panel, livePanelH, targetPanelH);
-    syncScrollDepth();
-    if (windowHeight !== lastSentHeight) {
-      lastSentHeight = windowHeight;
-      fetch('/api/ui/height', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ height: windowHeight }),
-      }).catch(() => {});
-    }
+    fitRaf = 0;
+    applyWindowHeight();
   });
 }
 
-document.fonts?.ready?.then(fitWindow);
+document.fonts?.ready?.then(() => fitWindow());
 // Late content (avatars, a settings page that renders after its fetch) still
-// has to reach the shell: measure whenever the rendered body changes height.
+// has to reach the shell: measure whenever the rendered body changes height,
+// ignoring frames emitted by our own window resize animation.
 if (typeof ResizeObserver === 'function') {
-  const observer = new ResizeObserver(() => fitWindow());
+  const observer = new ResizeObserver(() => {
+    if (isResizingWindow) return;
+    fitWindow();
+  });
   [$('#pop-body'), $('#settings-root')].forEach((el) => { if (el) observer.observe(el); });
 }
 
@@ -1048,7 +1064,8 @@ function syncOnShow() {
   }, 350);
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) syncOnShow();
+  if (document.hidden) fitWindow({ immediate: true });
+  else syncOnShow();
 });
 window.addEventListener('focus', syncOnShow);
 syncScrollDepth();

@@ -96,9 +96,58 @@ func TestActivateNativePopoverSafetyAndSelectors(t *testing.T) {
 		appOK, winOK = probeActivationSelectors()
 	})
 	if !appOK {
-		t.Fatal("expected NSApplication to respond to activateIgnoringOtherApps:")
+		t.Fatal("expected NSApplication to respond to activate/activateIgnoringOtherApps:")
 	}
 	if !winOK {
 		t.Fatal("expected NSWindow to respond to makeKeyAndOrderFront:")
+	}
+}
+
+func TestPopoverWindowPropertiesAndShortCircuit(t *testing.T) {
+	if ensureNativePopoverWindowProperties(nil) {
+		t.Fatal("expected nil window handle to return false")
+	}
+
+	var res popoverWindowProbeResult
+	runOnMainThread(func() {
+		res = probePopoverWindowProperties()
+	})
+	if !res.animNone {
+		t.Fatal("expected popover animationBehavior to be NSWindowAnimationBehaviorNone")
+	}
+	if !res.hasAllSpaces {
+		t.Fatal("expected popover collectionBehavior to include CanJoinAllSpaces")
+	}
+	if !res.hasFullScreen {
+		t.Fatal("expected popover collectionBehavior to include FullScreenAuxiliary without FullScreenPrimary")
+	}
+	if !res.hasStationary {
+		t.Fatal("expected popover collectionBehavior to include Stationary")
+	}
+	if !res.hasIgnoreCycle {
+		t.Fatal("expected popover collectionBehavior to include IgnoresCycle")
+	}
+	if res.hiddenActivate {
+		t.Fatal("expected activateNativePopoverIfVisible to short-circuit on hidden window")
+	}
+
+	cases := []struct {
+		name      string
+		isVisible bool
+		appActive bool
+		winKey    bool
+		wantSkip  bool
+	}{
+		{"hidden", false, false, false, true},
+		{"hidden_even_if_active_key", false, true, true, true},
+		{"visible_active_and_key", true, true, true, true},
+		{"visible_inactive_not_key", true, false, false, false},
+		{"visible_inactive_key", true, false, true, false},
+		{"visible_active_not_key", true, true, false, false},
+	}
+	for _, tc := range cases {
+		if got := probeShouldSkipActivation(tc.isVisible, tc.appActive, tc.winKey); got != tc.wantSkip {
+			t.Fatalf("%s: shouldSkipActivation(%v,%v,%v) = %v, want %v", tc.name, tc.isVisible, tc.appActive, tc.winKey, got, tc.wantSkip)
+		}
 	}
 }
