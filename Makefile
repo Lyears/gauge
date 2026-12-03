@@ -5,6 +5,14 @@ SEMVER  := $(or $(shell printf '%s' '$(VERSION)' | sed -nE 's/^v?([0-9]+(\.[0-9]
 BUILDNUM := $(or $(shell git rev-list --count HEAD 2>/dev/null), 1)
 DESKTOP_LDFLAGS := -s -w -X main.version=$(VERSION)
 
+# Local code-signing identity. Resolution order: env override -> machine-local
+# identity file written by abcdlsj/macos-codesign's install.sh -> ad-hoc. No
+# identity name is ever hardcoded here, so CI and fresh clones stay ad-hoc and
+# the release pipeline never ships a personal signing identity.
+IDENTITY_FILE ?= $(HOME)/.config/macos-codesign/identity
+SIGN_IDENTITY ?= $(if $(MACOS_SIGN_IDENTITY),$(MACOS_SIGN_IDENTITY),$(if $(APPLE_SIGNING_IDENTITY),$(APPLE_SIGNING_IDENTITY),$(shell sed -n '1p' $(IDENTITY_FILE) 2>/dev/null | sed 's/\r$$//')))
+SIGN_IDENTITY := $(if $(strip $(SIGN_IDENTITY)),$(strip $(SIGN_IDENTITY)),-)
+
 DIST    := build/dist
 APP     := build/bin/Gauge.app
 APPICON := build/icon/AppIcon.icns
@@ -45,7 +53,8 @@ app: $(APPICON)
 		-c "Set :CFBundleVersion $(BUILDNUM)" \
 		-c "Set :CFBundleIdentifier com.abcdlsj.gauge" "$(APP)/Contents/Info.plist"
 	@cp $(APPICON) "$(APP)/Contents/Resources/AppIcon.icns"
-	@codesign --force --deep --sign - "$(APP)"
+	@codesign --force --deep --sign "$(SIGN_IDENTITY)" "$(APP)"
+	@echo "signed $(APP) with $(if $(filter -,$(SIGN_IDENTITY)),ad-hoc,$(SIGN_IDENTITY))"
 	@echo "built $(APP) $(SEMVER) ($(BUILDNUM)) $(shell lipo -archs "$(APP)/Contents/MacOS/Gauge")"
 
 # The app icon is drawn by the script and committed (a .icns cannot be built
