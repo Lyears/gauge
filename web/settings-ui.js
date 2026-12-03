@@ -1,12 +1,8 @@
 'use strict';
 
-// Settings UI for the menubar popover. Renders a 3-level stack matching the
-// Home popover's
-// borderless instrument aesthetic:
-//   Level 1: Subscriptions + Preferences index
-//   Level 2: Subscription detail (cards, health, drill-downs), Add Subscription,
-//            General, Network, Alerts
-//   Level 3: Connection & Auth, Refresh Schedule, New Account
+// Settings UI for the menubar popover — Minimal Bento (2-level flat IA):
+//   Level 1 (Root):   Accounts | Preferences
+//   Level 2 (Detail): Source Detail (Cards | Config), Add Subscription, New Account
 
 (function () {
   const esc = (v) =>
@@ -50,86 +46,63 @@
     return `${n}m`;
   }
 
-  // Worst status first, so a section with one broken collector reads broken.
   const SEVERITY = ['expired_auth', 'error', 'unconfigured', 'warning', 'running', 'idle', 'ok'];
   const STATE_TEXT = {
-    ok: 'Connected',
-    warning: 'Running low',
-    running: 'Refreshing',
+    ok: 'Live',
+    warning: 'Low',
+    running: 'Syncing',
     unconfigured: 'Not set up',
-    expired_auth: 'Sign-in expired',
+    expired_auth: 'Expired',
     error: 'Error',
-    idle: 'Waiting',
+    idle: 'Ready',
   };
+
   const CHEVRON = '<svg class="sx-chev" viewBox="0 0 20 20" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="m8 5 5 5-5 5"/></svg>';
-  const GRIP = '<svg viewBox="0 0 12 16" width="9" height="13" aria-hidden="true"><g fill="currentColor"><circle cx="3.5" cy="3" r="1.3"/><circle cx="8.5" cy="3" r="1.3"/><circle cx="3.5" cy="8" r="1.3"/><circle cx="8.5" cy="8" r="1.3"/><circle cx="3.5" cy="13" r="1.3"/><circle cx="8.5" cy="13" r="1.3"/></g></svg>';
 
   const FAMILY_ICONS = {
-    gemini: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M8 0l1.9 5.6L15.5 7.5 9.9 9.4 8 15l-1.9-5.6L.5 7.5l5.6-1.9Z"/></svg>',
-    claude: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75l-11.2 6.5"/></g></svg>',
+    gemini: '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path fill="currentColor" d="M8 0l1.9 5.6L15.5 7.5 9.9 9.4 8 15l-1.9-5.6L.5 7.5l5.6-1.9Z"/></svg>',
+    claude: '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75l-11.2 6.5"/></g></svg>',
   };
 
   const SOURCE_META = {
     google: {
-      tint: 'var(--gemini)',
-      icon: GaugeIcons.svg('google', 17),
+      code: 'IDE',
+      icon: GaugeIcons.svg('google', 16),
       desc: 'Antigravity, Flow & Colab',
     },
     commandcode: {
-      tint: 'var(--commandcode)',
-      icon: GaugeIcons.svg('commandcode', 17),
+      code: 'CLI',
+      icon: GaugeIcons.svg('commandcode', 16),
       desc: '5-hour & weekly plan windows',
     },
     opendesign: {
-      tint: 'var(--opendesign)',
-      icon: GaugeIcons.svg('opendesign', 17),
+      code: 'API',
+      icon: GaugeIcons.svg('opendesign', 16),
       desc: 'Design Plan & USD balance',
     },
     gcp: {
-      tint: 'var(--gcp)',
-      icon: GaugeIcons.svg('gcp', 17),
+      code: 'GCP',
+      icon: GaugeIcons.svg('gcp', 16),
       desc: 'BigQuery billing & Gemini API calls',
     },
     general: {
-      tint: 'var(--sx-neutral)',
-      icon: '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.65"/><path d="M9 3.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor"/></svg>',
+      code: 'APP',
+      icon: '<svg viewBox="0 0 18 18" width="15" height="15" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.65"/><path d="M9 3.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor"/></svg>',
       desc: 'Theme & menu bar mark',
-    },
-    network: {
-      tint: 'var(--sx-neutral)',
-      icon: '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M3 9h12M9 3c1.8 2 2.6 3.9 2.6 6S10.8 13 9 15c-1.8-2-2.6-3.9-2.6-6S7.2 5 9 3Z"/></svg>',
-      desc: 'Proxy for upstream requests',
-    },
-    webhook: {
-      tint: 'var(--sx-neutral)',
-      icon: '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M5.5 7.6a3.5 3.5 0 0 1 7 0c0 2.4 1 3.5 1.5 4H4c.5-.5 1.5-1.6 1.5-4ZM7.6 13.7a1.5 1.5 0 0 0 2.8 0"/></svg>',
-      desc: 'State-change alerts',
-    },
-    connection: {
-      tint: 'var(--sx-neutral)',
-      icon: '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><circle cx="6.3" cy="9" r="2.7" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M9 9h5.8M12.7 9v2.2"/></svg>',
-    },
-    add: {
-      tint: 'var(--sx-neutral)',
-      icon: '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M9 4.5v9M4.5 9h9"/></svg>',
-    },
-    schedule: {
-      tint: 'var(--sx-neutral)',
-      icon: '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="5.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M9 5.8V9l2.3 1.4"/></svg>',
     },
   };
 
   const THEMES = [
     ['auto', 'System', 'Follow macOS'],
     ['light', 'Light', 'Warm paper'],
-    ['dark', 'Dark', 'Carbon'],
+    ['dark', 'Dark', 'Obsidian'],
   ];
   const ICON_KEY = 'app_icon';
   const ICON_LABELS = { gauge: 'Gauge', classic: 'Classic' };
   const ICON_DESC = { gauge: 'Dial arc', classic: 'Classic G' };
   const TRAY_GLYPH_SVG = {
-    gauge: '<svg viewBox="0 0 22 22" width="15" height="15" aria-hidden="true"><path d="M14.4 6.2A5.2 5.2 0 1 0 15.8 11.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><circle cx="15.1" cy="5.8" r="1.4" fill="currentColor"/></svg>',
-    classic: '<svg viewBox="0 0 22 22" width="15" height="15" aria-hidden="true"><path d="M15.4 7.6A5.6 5.6 0 1 0 16.5 11.5H11" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11" cy="11" r="1.4" fill="currentColor"/></svg>',
+    gauge: '<svg viewBox="0 0 22 22" width="14" height="14" aria-hidden="true"><path d="M14.4 6.2A5.2 5.2 0 1 0 15.8 11.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><circle cx="15.1" cy="5.8" r="1.4" fill="currentColor"/></svg>',
+    classic: '<svg viewBox="0 0 22 22" width="14" height="14" aria-hidden="true"><path d="M15.4 7.6A5.6 5.6 0 1 0 16.5 11.5H11" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11" cy="11" r="1.4" fill="currentColor"/></svg>',
   };
 
   function refreshMarks() {
@@ -158,18 +131,22 @@
 
     let sections = [];
     let overview = null;
-    let appVersion = ''; // reported by /api/update, i.e. the tag users see
-    let appUpdate = ''; // newer release, when one is listed
-    let route = null; // parsed route object, or null for Level 1 index
-    let navStack = []; // serialized routes for stack back()
-    let editing = null; // secret key currently being edited
-    let oauthInFlight = 0; // active browser OAuth handshakes
-    let confirmRemove = false;
-    let pendingDir = null; // 'fwd' | 'back' | null
+    let appVersion = '';
+    let appUpdate = '';
+    let route = null;
+    let navStack = [];
+    let rootTab = 'accounts';
+    let reorderAccounts = false;
+    let reorderCards = false;
+    let editing = null;
+    let confirmKey = null;
+    let oauthInFlight = 0;
+    let pendingDir = null;
+    let pendingScroll = null;
+    let checkingUpdate = false;
 
     root.classList.add('sx', 'sx-stack');
 
-    // Handle avatar image 404s cleanly under strict CSP (no inline onerror).
     root.addEventListener('error', (e) => {
       if (e.target && e.target.matches && e.target.matches('img[data-avatar]')) {
         e.target.remove();
@@ -194,8 +171,6 @@
       appUpdate = upd && upd.available ? String(upd.latest || '') : '';
     }
 
-    // SESSION_GROUP holds Flow and Colab when Chrome's Google account is not
-    // one of the Antigravity accounts. Its settings are the Google section's.
     const SESSION_GROUP = 'flow-colab';
     const isGoogleGroup = (id) => id === 'google' || id === SESSION_GROUP || /^google-\d+$/.test(id || '');
     const isOAuthSlot = (id) => id === 'google' || /^google-\d+$/.test(id || '');
@@ -228,39 +203,45 @@
     function parseRoute(str) {
       const clean = String(str || '').replace(/^\/+|\/+$/g, '');
       if (!clean) return null;
-      if (clean === 'add') return { kind: 'add', id: 'add', sub: null, depth: 1 };
+      if (clean === 'add') return { kind: 'add', id: 'add', depth: 1 };
       if (clean.startsWith('add/')) {
         const prov = clean.slice(4);
         if (prov === 'commandcode' || prov === 'opendesign') {
-          return { kind: 'add-instance', id: prov, sub: null, depth: 2 };
+          return { kind: 'add-instance', id: prov, depth: 2 };
         }
-        return { kind: 'add', id: 'add', sub: null, depth: 1 };
+        return { kind: 'add', id: 'add', depth: 1 };
       }
-      if (clean === 'general') return { kind: 'general', id: 'general', sub: null, depth: 1 };
-      if (clean === 'general/webhook') return { kind: 'webhook', id: 'general', sub: 'webhook', depth: 2 };
-      if (clean === 'general/network') return { kind: 'network', id: 'general', sub: 'network', depth: 2 };
+      if (clean === 'general' || clean === 'preferences') {
+        rootTab = 'preferences';
+        return null;
+      }
+      if (clean === 'general/network' || clean === 'network') {
+        rootTab = 'preferences';
+        pendingScroll = 'network';
+        return null;
+      }
+      if (clean === 'general/webhook' || clean === 'webhook') {
+        rootTab = 'preferences';
+        pendingScroll = 'webhook';
+        return null;
+      }
       const [id, sub] = clean.split('/');
       const sec = section(id);
       if (!sec) return null;
       if (sec.id === 'general') {
-        if (sub === 'webhook') return { kind: 'webhook', id: 'general', sub: 'webhook', depth: 2 };
-        if (sub === 'network') return { kind: 'network', id: 'general', sub: 'network', depth: 2 };
-        return { kind: 'general', id: 'general', sub: null, depth: 1 };
+        rootTab = 'preferences';
+        if (sub === 'network' || sub === 'webhook') pendingScroll = sub;
+        return null;
       }
-      if (sub === 'connection' || sub === 'schedule') {
-        return { kind: sub, id, sub, depth: 2 };
-      }
-      return { kind: 'section', id, sub: null, depth: 1 };
+      const tab = (sub === 'connection' || sub === 'schedule' || sub === 'config') ? 'config' : 'cards';
+      return { kind: 'section', id, tab, depth: 1 };
     }
 
     function serializeRoute(r) {
-      if (!r) return '';
+      if (!r) return rootTab === 'preferences' ? 'general' : '';
       if (r.kind === 'add') return 'add';
       if (r.kind === 'add-instance') return `add/${r.id}`;
-      if (r.kind === 'general') return 'general';
-      if (r.kind === 'webhook') return 'general/webhook';
-      if (r.kind === 'network') return 'general/network';
-      if (r.kind === 'connection' || r.kind === 'schedule') return `${r.id}/${r.sub}`;
+      if (r.kind === 'section') return r.tab === 'config' ? `${r.id}/connection` : r.id;
       return r.id || '';
     }
 
@@ -358,16 +339,11 @@
       if (r.kind === 'add') return { depth: 1, title: 'Add Subscription', parent: 'Settings', providers: [] };
       if (r.kind === 'add-instance') {
         const sec = section(r.id);
-        return { depth: 2, title: `New ${sec ? sec.title : r.id} Account`, parent: 'Add Subscription', providers: [] };
+        return { depth: 2, title: `New ${sec ? sec.title : r.id}`, parent: 'Add Subscription', providers: [] };
       }
-      if (r.kind === 'general') return { depth: 1, title: 'General', parent: 'Settings', providers: [] };
-      if (r.kind === 'webhook') return { depth: 1, title: 'Alerts', parent: 'Settings', providers: [] };
-      if (r.kind === 'network') return { depth: 1, title: 'Network', parent: 'Settings', providers: [] };
       const sec = section(r.id);
       const secTitle = titleFor(sec, r.id) || r.id;
       const provs = providersForPage(sec, r.id);
-      if (r.kind === 'connection') return { depth: 2, title: 'Connection & Auth', parent: secTitle, providers: provs };
-      if (r.kind === 'schedule') return { depth: 2, title: 'Refresh Schedule', parent: secTitle, providers: provs };
       return { depth: 1, title: secTitle, parent: 'Settings', providers: provs };
     }
 
@@ -395,8 +371,6 @@
       return fieldsForPage(sec, id).filter((f) => !isScheduleField(f));
     }
 
-    // A Google page schedules the collectors its group holds: Flow and Colab
-    // move to the group of the account their browser session belongs to.
     function fieldsForSchedule(sec, id) {
       const list = (isGoogleGroup(id) ? section('google').fields : fieldsForPage(sec, id)).filter(isScheduleField);
       if (!isGoogleGroup(id)) return list;
@@ -404,8 +378,6 @@
       return list.filter((f) => provs.includes(f.key.replace(/^refresh_/, '').replace(/_minutes$/, '')));
     }
 
-    // Antigravity slot 1 reads as "not set up" when the IDE is closed and
-    // Gauge holds no sign-in; that is a closed IDE, and says so.
     function ideOffline() {
       return Boolean(overview && overview.sources && overview.sources.antigravity === 'ide_offline');
     }
@@ -414,13 +386,17 @@
       try {
         await load();
       } catch (err) {
-        root.innerHTML = `<p class="sx-empty">Cannot load settings: ${esc(err.message)}</p>`;
+        root.innerHTML = `<div class="sx-empty-err">Cannot load settings: ${esc(err.message)}</div>`;
         return;
       }
+      rootTab = 'accounts';
+      pendingScroll = null;
       route = parseRoute(target);
       navStack = [];
+      reorderAccounts = false;
+      reorderCards = false;
       editing = null;
-      confirmRemove = false;
+      confirmKey = null;
       pendingDir = null;
       shownKey = undefined;
       render();
@@ -435,8 +411,10 @@
         }
       }
       route = next;
+      reorderAccounts = false;
+      reorderCards = false;
       editing = null;
-      confirmRemove = false;
+      confirmKey = null;
       pendingDir = dir;
       render();
     }
@@ -446,69 +424,39 @@
       let prevStr = navStack.length ? navStack.pop() : null;
       if (prevStr === null) {
         if (route.kind === 'add-instance') prevStr = 'add';
-        else if (route.kind === 'connection' || route.kind === 'schedule') prevStr = route.id;
         else prevStr = '';
       }
       route = parseRoute(prevStr);
+      reorderAccounts = false;
+      reorderCards = false;
       editing = null;
-      confirmRemove = false;
+      confirmKey = null;
       pendingDir = 'back';
       render();
-      // Whatever the page behind shows may have changed while the deeper one
-      // was open (a sign-in, a saved key, a collector pass), so the index is
-      // re-read instead of trusting the copy loaded on the way in.
       reloadSection();
       return true;
     }
 
     /* ---------- render helpers ---------- */
 
-    function handle(label) {
-      return `<button class="sx-handle" type="button" data-handle aria-label="Move ${esc(label)}; use the arrow keys">${GRIP}</button>`;
-    }
-
     function visSwitch(kind, id, on, label) {
       return `<label class="sx-switch" title="${esc(label)}"><input type="checkbox" data-vis="${kind}" data-vis-id="${esc(id)}" aria-label="${esc(label)}"${on ? ' checked' : ''} /><span></span></label>`;
     }
 
-    // Every source, preference and drill-down row leads with the same 30px
-    // tinted square; only the tint and glyph change.
-    function sourceBadge(id) {
+    function sourceBadge(id, large = false) {
       const base = baseId(id);
       const meta = SOURCE_META[base] || SOURCE_META.general;
-      return `<span class="sx-badge" style="--tint: ${meta.tint}">${meta.icon}</span>`;
+      return `<span class="sx-badge${large ? ' sx-badge-lg' : ''}">${meta.icon}</span>`;
     }
 
-    // groupBadge is the list square for one subscription. A signed-in Google
-    // identity shows its own photo, so two Google accounts tell apart at a
-    // glance; a small G in the corner keeps the source readable. Until the
-    // photo loads, or when it fails, the tinted G square shows instead.
-    function groupBadge(g) {
+    function groupBadge(g, large = false) {
       const avatar = g.id === SESSION_GROUP ? 'web' : g.slot;
-      if (!isGoogleGroup(g.id) || !g.picture || !avatar) return sourceBadge(g.id);
+      if (!isGoogleGroup(g.id) || !g.picture || !avatar) return sourceBadge(g.id, large);
       return `
-        <span class="sx-badge sx-badge-photo" style="--tint: ${SOURCE_META.google.tint}">
+        <span class="sx-badge sx-badge-photo${large ? ' sx-badge-lg' : ''}">
           ${SOURCE_META.google.icon}
           <img data-avatar src="/api/avatar/${avatar}?for=${encodeURIComponent(g.email || '')}" alt="" />
-          <span class="sx-badge-mark" aria-hidden="true">${GaugeIcons.svg('google', 8)}</span>
         </span>`;
-    }
-
-    // isSetUp reports whether a subscription has been connected at all. Extra
-    // slots only exist once the user added them; slot 1 always exists, so it
-    // needs a card or a collector that got past "not configured". A first run
-    // still in flight is not evidence either way, so it does not count.
-    const SET_UP = ['ok', 'warning', 'error', 'expired_auth'];
-    function isSetUp(g) {
-      if (!g) return false;
-      if (instanceOf(g.id)) return true;
-      if ((g.items || []).length) return true;
-      return runsForProviders(g.providers || []).some((r) => SET_UP.includes(r.status));
-    }
-
-    // The one badge style: plan tiers, account names, slot numbers, limits.
-    function tag(text) {
-      return text ? `<span class="sx-tag">${esc(text)}</span>` : '';
     }
 
     function googleAvatar(acc, avatar) {
@@ -518,6 +466,18 @@
           <span class="sx-avatar-init">${esc(initial)}</span>
           <img data-avatar src="/api/avatar/${avatar || acc.slot}?for=${encodeURIComponent(acc.email || '')}" alt="" />
         </span>`;
+    }
+
+    const SET_UP = ['ok', 'warning', 'error', 'expired_auth'];
+    function isSetUp(g) {
+      if (!g) return false;
+      if (instanceOf(g.id)) return true;
+      if ((g.items || []).length) return true;
+      return runsForProviders(g.providers || []).some((r) => SET_UP.includes(r.status));
+    }
+
+    function tag(text) {
+      return text ? `<span class="sx-tag">${esc(text)}</span>` : '';
     }
 
     const BROKEN = ['expired_auth', 'error', 'unconfigured'];
@@ -538,8 +498,6 @@
       );
     }
 
-    // issueText names the worst broken collector in a few words, or '' when
-    // everything works. It is the only coloured text a row carries.
     function issueText(provs) {
       const rank = (r) => (isAutoCookiePause(r) ? SEVERITY.indexOf('warning') : SEVERITY.indexOf(r.status));
       const r = runsForProviders(provs).filter((x) => BROKEN.includes(x.status))
@@ -561,22 +519,13 @@
       return { status: r.status, text: text.charAt(0).toUpperCase() + text.slice(1) };
     }
 
-    // subLine joins a row's subtitle: the problem first in colour, the rest faint.
-    function subLine(issue, ...rest) {
-      const parts = rest.filter(Boolean).map((t) => esc(t));
-      const lead = issue ? `<span class="sx-sub-issue is-${esc(issue.status)}">${esc(issue.text)}</span>` : '';
-      const tail = parts.length ? `<span class="sx-sub-dim">${lead ? ' · ' : ''}${parts.join(' · ')}</span>` : '';
-      return `<span class="sx-sub-line">${lead}${tail}</span>`;
-    }
-
-    function groupTelemetry(g, provs) {
+    function groupMetricSummary(g, provs) {
       const quotas = (overview && overview.quotas) || [];
       const items = g.items || [];
       const activeItems = items.filter((it) => !it.hidden);
       const pool = activeItems.length ? activeItems : items;
       const snaps = pool.map((it) => quotas.find((q) => q.provider === it.provider && q.metric === it.metric)).filter(Boolean);
 
-      // The lowest percentage window is the one number worth a glance.
       let minPct = null;
       for (const sn of snaps) {
         const series = sn.series && sn.series.length ? sn.series : [sn];
@@ -588,16 +537,41 @@
         }
       }
 
-      const issue = issueText(provs);
       const cards = pool.length > 1 ? `${pool.length} cards` : '';
-      if (minPct !== null) return subLine(issue, `${Math.round(minPct)}% left`, cards);
+      if (minPct !== null) return [ `${Math.round(minPct)}% left`, cards ].filter(Boolean).join(' · ');
       if (snaps.length) {
         const sn = snaps[0];
-        return subLine(issue, `${fmtVal(sn.remaining, sn.unit)} ${sn.unit || ''}`.trim(), cards);
+        return [ `${fmtVal(sn.remaining, sn.unit)} ${sn.unit || ''}`.trim(), cards ].filter(Boolean).join(' · ');
       }
-      if (issue) return subLine(issue);
       const st = stateForProviders(provs);
-      return subLine(null, st ? (STATE_TEXT[st.status] || st.status) : 'Ready');
+      return st ? (STATE_TEXT[st.status] || st.status) : 'Ready';
+    }
+
+    function sourceCodeFor(g) {
+      if (g.id === SESSION_GROUP) return 'CHROME';
+      if (isOAuthSlot(g.id)) {
+        const acc = resolveGoogleAccount(g.id);
+        if (g.detail || (acc && acc.tier)) return String(g.detail || acc.tier).toUpperCase();
+        return g.id === 'google' ? 'IDE' : 'OAUTH';
+      }
+      const base = baseId(g.id);
+      return (SOURCE_META[base] && SOURCE_META[base].code) || base.toUpperCase();
+    }
+
+    function statusPillFor(g, provs, issue) {
+      if (g.hidden) return { cls: '', label: 'Hidden' };
+      if (issue) {
+        if (issue.status === 'expired_auth') return { cls: 'is-err', label: 'Expired' };
+        if (issue.status === 'error') return { cls: 'is-err', label: 'Error' };
+        if (issue.status === 'warning') return { cls: 'is-warn', label: 'Paused' };
+        return { cls: '', label: 'Offline' };
+      }
+      const st = stateForProviders(provs);
+      if (!st) return { cls: '', label: 'Ready' };
+      if (st.status === 'ok') return { cls: 'is-ok', label: 'Live' };
+      if (st.status === 'warning') return { cls: 'is-warn', label: 'Low' };
+      if (st.status === 'running') return { cls: 'is-ink', label: 'Syncing' };
+      return { cls: '', label: STATE_TEXT[st.status] || 'Ready' };
     }
 
     function cardLiveValue(it) {
@@ -623,165 +597,322 @@
       };
     }
 
-    function cardDotClass(it) {
+    function cardGlyph(it) {
       if (it.provider === 'antigravity') {
         const base = it.metric.split('@')[0];
-        if (base === 'gemini_models') return { tint: 'var(--gemini)', icon: FAMILY_ICONS.gemini };
-        if (base === 'claude_models') return { tint: 'var(--claude)', icon: FAMILY_ICONS.claude };
+        if (base === 'gemini_models') return FAMILY_ICONS.gemini;
+        if (base === 'claude_models') return FAMILY_ICONS.claude;
       }
-      if (it.provider === 'google-flow' || it.provider === 'colab') return { tint: 'var(--gemini)', icon: null };
-      if (it.provider === 'gcp-billing' || it.provider === 'gcp-monitoring') return { tint: 'var(--gcp)', icon: null };
-      const meta = SOURCE_META[it.provider] || SOURCE_META[baseId(it.provider)] || SOURCE_META.general;
-      return { tint: meta.tint, icon: null };
+      return null;
     }
 
-    function conSummary(sec, id, st) {
-      const provs = providersForPage(sec, id);
-      const chrome = section('google').fields.find((f) => f.key === 'browser_cookies');
-      const cookies = provs.includes('google-flow') || provs.includes('colab')
-        ? (chrome && chrome.value === 'chrome' ? 'Chrome cookies' : 'Pasted cookies') : '';
-      if (id === SESSION_GROUP) return cookies;
-      if (/^google-\d+$/.test(id)) {
-        const acc = resolveGoogleAccount(id);
-        const p1 = !acc || !acc.oauth ? 'Sign in required' : acc.authExpired ? 'Sign-in expired' : 'Google sign-in';
-        return [p1, cookies].filter(Boolean).join(' · ');
-      }
-      if (sec.id === 'google') {
-        const acc = resolveGoogleAccount('google');
-        const src = overview && overview.sources && overview.sources.antigravity;
-        const p1 = src === 'local_ide'
-          ? 'Local IDE'
-          : src === 'ide_offline'
-            ? 'IDE not running'
-            : (acc && acc.oauth ? 'Google sign-in' : 'IDE or sign-in');
-        return [p1, cookies].filter(Boolean).join(' · ');
-      }
-      const fields = fieldsForConnection(sec, id);
-      if (sec.id === 'commandcode' || sec.id === 'opendesign') {
-        const keyField = fields.find((f) => f.kind === 'secret');
-        if (keyField && keyField.configured) return `Key ${keyField.value}`;
-        return instanceOf(id) ? 'API key not set' : 'Auto CLI sign-in';
-      }
-      if (sec.id === 'gcp') {
-        const proj = fields.find((f) => f.key === 'gcp_project_id');
-        const tbl = fields.find((f) => f.key === 'gcp_billing_table');
-        if (proj && proj.configured && tbl && tbl.configured) return proj.value;
-        if (proj && proj.configured) return proj.value;
-        return 'Project & billing export';
-      }
-      return st ? (STATE_TEXT[st.status] || st.status) : 'Credentials';
+    function slotName(slot) {
+      return slot === 1 ? 'the IDE account' : `account ${slot}`;
     }
 
-    function schedSummary(sec, id) {
-      const fields = fieldsForSchedule(sec, id);
-      if (!fields.length) return 'Default';
-      return fields.map((f) => {
-        const val = f.configured ? f.value : f.default;
-        return fields.length > 1 ? `${f.label} ${fmtMinutes(val)}` : `Every ${fmtMinutes(val)}`;
-      }).join(' · ');
+    function sameEmail(a, b) {
+      return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
     }
 
-    /* ---------- Level 1: Index ---------- */
+    /* ---------- Level 1: Root (Accounts | Preferences) ---------- */
 
-    function renderIndex() {
-      // Sources nobody connected stay out of the list; Add is where they live.
-      const groups = layoutGroups().filter((g) => section(g.id) && isSetUp(g));
+    function renderRootTabs(activeCount) {
+      return `
+        <div class="sx-tabs" role="tablist" aria-label="Settings">
+          <button class="sx-tab" type="button" role="tab" data-root-tab="accounts" aria-selected="${rootTab === 'accounts'}">
+            <span>Accounts</span>
+            ${activeCount ? `<span class="sx-tab-count">${activeCount}</span>` : ''}
+          </button>
+          <button class="sx-tab" type="button" role="tab" data-root-tab="preferences" aria-selected="${rootTab === 'preferences'}">
+            <span>Preferences</span>
+          </button>
+        </div>`;
+    }
 
-      const groupRows = groups.map((g) => {
+    function renderAttentionBanner(groups) {
+      for (const g of groups) {
+        const sec = section(g.id) || {};
+        const provs = providersForPage(sec, g.id);
+        const issue = issueText(provs);
+        if (issue && (issue.status === 'expired_auth' || issue.status === 'error')) {
+          const title = instanceOf(g.id) && !isGoogleGroup(g.id) ? sec.title : g.title;
+          const action = issue.status === 'expired_auth' ? 'Re-auth' : 'Fix';
+          return `
+            <div class="sx-alert-banner" role="alert">
+              <div class="sx-alert-copy">
+                <b>${esc(title)} · ${esc(issue.text)}</b>
+                <span>Open configuration to restore quota updates.</span>
+              </div>
+              <button class="sx-btn danger sm" type="button" data-nav="${esc(g.id)}/connection">${action}</button>
+            </div>`;
+        }
+      }
+      return '';
+    }
+
+    function renderAccountsTab(groups) {
+      const banner = renderAttentionBanner(groups);
+      const canReorder = groups.length > 1;
+
+      const bar = `
+        <div class="sx-sec-bar">
+          <span class="sx-sec-title">Subscriptions</span>
+          <div class="sx-sec-actions">
+            ${canReorder ? `<button class="sx-text-btn${reorderAccounts ? ' is-active' : ''}" type="button" data-toggle-reorder="accounts">${reorderAccounts ? 'Done' : 'Reorder'}</button>` : ''}
+            <button class="sx-add-pill" type="button" data-nav="add">+ Add</button>
+          </div>
+        </div>`;
+
+      if (!groups.length) {
+        return `
+          ${bar}
+          <div class="sx-empty-card">
+            <b>No subscriptions connected</b>
+            <p>Connect Google AI, Command Code, Open Design, or GCP to track usage right from the menu bar.</p>
+            <button class="sx-btn primary" type="button" data-nav="add">+ Add subscription</button>
+          </div>`;
+      }
+
+      if (reorderAccounts) {
+        const rows = groups.map((g, idx) => {
+          const sec = section(g.id) || {};
+          const title = instanceOf(g.id) && !isGoogleGroup(g.id) ? sec.title : g.title;
+          const code = sourceCodeFor(g);
+          return `
+            <div class="sx-row${g.hidden ? ' is-hidden' : ''}">
+              ${groupBadge(g)}
+              <span class="sx-label">
+                <b>${esc(title)}</b>
+                <span class="sx-help">${esc(g.email || g.account_name || code)}</span>
+              </span>
+              <span class="sx-order-btns">
+                <button class="sx-order-btn" type="button" data-move-group="${esc(g.id)}" data-dir="-1" title="Move up" aria-label="Move ${esc(title)} up"${idx === 0 ? ' disabled' : ''}>↑</button>
+                <button class="sx-order-btn" type="button" data-move-group="${esc(g.id)}" data-dir="1" title="Move down" aria-label="Move ${esc(title)} down"${idx === groups.length - 1 ? ' disabled' : ''}>↓</button>
+              </span>
+              ${visSwitch('group', g.id, !g.hidden, `Show ${title} on Home`)}
+            </div>`;
+        }).join('');
+
+        return `
+          ${banner}
+          ${bar}
+          <div class="sx-card"><div class="sx-rows">${rows}</div></div>
+          <p class="sx-tip">Order here controls how subscriptions stack in the Overview popover.</p>`;
+      }
+
+      const cards = groups.map((g, idx) => {
         const sec = section(g.id) || {};
         const provs = providersForPage(sec, g.id);
         const isGoogle = isGoogleGroup(g.id);
         const acc = isOAuthSlot(g.id) ? resolveGoogleAccount(g.id) : null;
-        const plan = g.id === SESSION_GROUP ? '' : isGoogle ? (g.detail || (acc && acc.tier)) : g.account_name;
         const title = instanceOf(g.id) && !isGoogle ? sec.title : g.title;
-        const sub = acc && acc.duplicateOf
-          ? subLine(null, `Same account as ${slotName(acc.duplicateOf)}`)
-          : g.id === SESSION_GROUP && g.email
-            ? subLine(issueText(provs), g.email)
-            : groupTelemetry(g, provs);
+        const issue = issueText(provs);
+        const pill = statusPillFor(g, provs, issue);
+        const code = sourceCodeFor(g);
+        const metric = groupMetricSummary(g, provs);
+
+        let subText = metric;
+        let subCls = '';
+        if (acc && acc.duplicateOf) {
+          subText = `Same as ${slotName(acc.duplicateOf)}`;
+        } else if (issue) {
+          subText = issue.text;
+          subCls = issue.status === 'warning' ? ' is-warn' : (issue.status === 'unconfigured' ? '' : ' is-err');
+        } else if (g.id === SESSION_GROUP && g.email) {
+          subText = g.email;
+        } else if (g.email && idx === 0 && groups.length !== 2) {
+          subText = `${g.email} · ${metric}`;
+        }
+
+        const isWide = groups.length === 1
+          || (groups.length >= 3 && idx === 0)
+          || (groups.length >= 4 && idx === groups.length - 1 && (groups.length - 1) % 2 === 1);
+
+        const tipParts = [
+          title,
+          g.email || g.account_name || '',
+          `${code} · ${pill.label}`,
+          issue ? issue.text : metric,
+        ].filter(Boolean);
 
         return `
-          <div class="sx-item sx-sortrow${g.hidden ? ' is-hidden' : ''}" data-sort-id="${esc(g.id)}" data-nav="${esc(g.id)}" role="button" tabindex="0">
-            ${handle(g.account_name || g.email || g.title)}
-            ${groupBadge(g)}
-            <div class="sx-item-main">
-              <div class="sx-item-top"><b>${esc(title)}</b>${tag(plan)}</div>
-              <div class="sx-item-sub">${sub}</div>
+          <button class="sx-bento-card${isWide ? ' is-wide' : ''}${g.hidden ? ' is-hidden' : ''}" type="button" data-nav="${esc(g.id)}" title="${esc(tipParts.join(' — '))}">
+            <div class="sx-acc-top">
+              <div class="sx-acc-id">
+                ${groupBadge(g)}
+                ${tag(code)}
+              </div>
+              <span class="sx-pill ${pill.cls}">${esc(pill.label)}</span>
             </div>
-            ${g.hidden ? '<span class="sx-trail">Hidden</span>' : ''}
-            ${CHEVRON}
-          </div>`;
+            <div class="sx-acc-body">
+              <div class="sx-acc-title-row">
+                <span class="sx-acc-name">${esc(title)}</span>
+              </div>
+              <span class="sx-acc-sub${subCls}">${esc(subText)}</span>
+            </div>
+          </button>`;
       }).join('');
 
+      return `
+        ${banner}
+        ${bar}
+        <div class="sx-bento-grid">${cards}</div>`;
+    }
+
+    function renderPreferencesTab() {
       const genSec = section('general');
       const theme = localStorage.getItem('gauge-theme') || 'auto';
-      const themeLabel = (THEMES.find((t) => t[0] === theme) || THEMES[0])[1];
       const iconField = genSec && genSec.fields.find((f) => f.key === ICON_KEY);
-      const iconLabel = iconField ? (ICON_LABELS[iconField.value] || iconField.value) : 'Gauge';
+      const proxyField = genSec && genSec.fields.find((f) => f.key === 'proxy_url');
+      const webhookField = genSec && genSec.fields.find((f) => f.key === 'webhook_url');
+
+      const themeTiles = THEMES.map(([val, label, sub]) => {
+        const swatch = val === 'auto'
+          ? '<span class="sx-swatch is-auto" aria-hidden="true"><span class="sw-l"></span><span class="sw-d"></span></span>'
+          : `<span class="sx-swatch is-${val}" aria-hidden="true"><i></i></span>`;
+        return `
+          <button class="sx-tile" type="button" role="radio" data-theme-choice="${val}" aria-checked="${val === theme}" title="Theme: ${esc(label)} (${esc(sub)})">
+            ${swatch}
+            <b>${esc(label)}</b>
+            <span>${esc(sub)}</span>
+          </button>`;
+      }).join('');
+
+      const iconTiles = iconField ? (iconField.options || []).map((o) => `
+        <button class="sx-tile" type="button" role="radio" data-icon-choice="${esc(o)}" aria-checked="${o === iconField.value}" title="Menu bar icon: ${esc(ICON_LABELS[o] || o)}">
+          <span class="sx-icon-stage">
+            <img data-icon-thumb src="/mark.svg?icon=${encodeURIComponent(o)}" width="26" height="26" alt="" />
+            <span class="sx-tray-pill">${TRAY_GLYPH_SVG[o] || ''}<span>09:41</span></span>
+          </span>
+          <b>${esc(ICON_LABELS[o] || o)}</b>
+          <span>${esc(ICON_DESC[o] || '')}</span>
+        </button>`).join('') : '';
+
+      const proxyVal = proxyField && proxyField.configured ? proxyField.value : '';
+      const networkCard = proxyField ? `
+        <div class="sx-card sx-card-pad" data-pref-section="network" data-key="proxy_url">
+          <div class="sx-card-head">
+            <span class="sx-card-title">Network proxy</span>
+            <span class="sx-pill" data-net-pill>Checking…</span>
+          </div>
+          <div class="sx-net-bar">
+            <span class="sx-net-text" data-net-text>Reading active route…</span>
+            <span class="sx-flag" aria-live="polite" style="margin-left:auto"></span>
+          </div>
+          <input class="sx-input" data-text="proxy_url" type="text" value="${esc(proxyVal)}"
+            placeholder="${esc(proxyField.placeholder || 'Automatic (system proxy)')}" autocomplete="off" spellcheck="false" />
+          <div class="sx-btn-row">
+            <button class="sx-btn sm" type="button" data-proxy-test>Test route</button>
+            <button class="sx-btn primary sm" type="button" data-proxy-detect>Detect local proxy</button>
+          </div>
+          <div class="sx-net-found" data-net-found hidden></div>
+          <span class="sx-card-sub">Loopback calls to 127.0.0.1 (local IDE) always bypass the proxy.</span>
+        </div>` : '';
+
+      let webhookCard = '';
+      if (webhookField) {
+        const isEditing = editing === 'webhook_url';
+        const isConfirming = confirmKey === 'clear:webhook_url';
+        const whBody = isEditing ? `
+          <div class="sx-editor">
+            <input class="sx-input" data-secret="webhook_url" type="url" placeholder="${esc(webhookField.placeholder || 'https://hooks.example.com/...')}" autocomplete="off" spellcheck="false" />
+            <div class="sx-editor-actions">
+              <button class="sx-btn sm" type="button" data-cancel>Cancel</button>
+              <button class="sx-btn primary sm" type="button" data-save-secret="webhook_url">Save</button>
+            </div>
+          </div>` : isConfirming ? `
+          <div class="sx-confirm-bar" style="border-radius:10px">
+            <span>Remove saved webhook URL?</span>
+            <div class="sx-confirm-btns">
+              <button class="sx-btn sm" type="button" data-cancel-confirm>Cancel</button>
+              <button class="sx-btn danger-fill sm" type="button" data-clear-confirmed="webhook_url">Remove</button>
+            </div>
+          </div>` : `
+          <div class="sx-secret">
+            <span class="sx-secret-pill${webhookField.configured ? ' is-set' : ''}">${esc(webhookField.configured ? (webhookField.value || 'Saved') : 'Not configured')}</span>
+            <div class="sx-secret-actions">
+              ${webhookField.configured
+                ? `<button class="sx-btn sm" type="button" data-edit="webhook_url">Replace</button>
+                   <button class="sx-btn danger sm" type="button" data-confirm="clear:webhook_url">Remove</button>`
+                : '<button class="sx-btn sm" type="button" data-edit="webhook_url">Set URL…</button>'}
+            </div>
+          </div>`;
+
+        webhookCard = `
+          <div class="sx-card sx-card-pad" data-pref-section="webhook" data-key="webhook_url">
+            <div class="sx-card-head">
+              <span class="sx-card-title">Alerts webhook</span>
+              <span class="sx-pill ${webhookField.configured ? 'is-ok' : ''}">${webhookField.configured ? 'Active' : 'Off'}</span>
+            </div>
+            <span class="sx-card-sub">POSTs JSON when a subscription changes status or runs low.</span>
+            ${whBody}
+            <details class="sx-disclosure">
+              <summary><span>Payload format</span><span>JSON ▾</span></summary>
+              <pre class="sx-code">{
+  "text": "Gauge · antigravity: Claude &amp; GPT at 12%",
+  "provider": "antigravity",
+  "message": "Claude &amp; GPT at 12%",
+  "source": "gauge"
+}</pre>
+            </details>
+          </div>`;
+      }
+
+      const aboutCard = appVersion ? `
+        <div class="sx-card">
+          <div class="sx-row">
+            <span class="sx-badge"><img src="/mark.svg" width="16" height="16" alt="" /></span>
+            <span class="sx-label">
+              <b>Gauge</b>
+              <span class="sx-help">${esc(appUpdate ? `Release ${appUpdate} available` : 'Up to date')}</span>
+            </span>
+            ${tag(appVersion)}
+            <button class="sx-btn sm" type="button" data-check-update${checkingUpdate ? ' disabled' : ''}>${checkingUpdate ? 'Checking…' : 'Check'}</button>
+          </div>
+        </div>` : '';
 
       return `
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar">
-            <span class="sx-eyebrow">Subscriptions</span>
-            ${groupRows ? '<button class="sx-eyebrow-link" type="button" data-nav="add">+ Add</button>' : ''}
+        <div class="sx-card sx-card-pad">
+          <div class="sx-card-head">
+            <span class="sx-card-title">Appearance</span>
+            <span class="sx-card-sub">Synced with Overview</span>
           </div>
-          ${groupRows ? `<div class="sx-list sx-sortlist" data-sort="groups">
-            ${groupRows}
-          </div>` : `<div class="sx-list">
-            ${navRow('add', 'add', 'Add a subscription', subLine(null, 'Google AI, Command Code, Open Design, GCP'))}
-          </div>`}
-        </section>
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar">
-            <span class="sx-eyebrow">Preferences</span>
+          <div class="sx-radio-grid-3" role="radiogroup" aria-label="Theme">${themeTiles}</div>
+        </div>
+        ${iconTiles ? `
+        <div class="sx-card sx-card-pad">
+          <div class="sx-card-head">
+            <span class="sx-card-title">Menu bar icon</span>
           </div>
-          <div class="sx-list">
-            ${navRow('general', 'general', 'General', subLine(null, `${themeLabel} theme`, `${iconLabel} mark`, appUpdate ? `${appUpdate} available` : ''))}
-            ${navRow('general/network', 'network', 'Network', subLine(null, proxySummary(genSec)))}
-            ${navRow('general/webhook', 'webhook', 'Alerts', subLine(null, webhookSummary(genSec)))}
-          </div>
-        </section>`;
+          <div class="sx-radio-grid-2" role="radiogroup" aria-label="Icon">${iconTiles}</div>
+        </div>` : ''}
+        ${networkCard}
+        ${webhookCard}
+        ${aboutCard}`;
     }
 
-    // navRow is a drill-down row: badge, title, one subtitle line, chevron.
-    function navRow(target, badgeId, title, subHtml, extra = '') {
+    function renderIndex() {
+      const groups = layoutGroups().filter((g) => section(g.id) && isSetUp(g));
       return `
-        <div class="sx-item" data-nav="${esc(target)}" role="button" tabindex="0">
-          ${sourceBadge(badgeId)}
-          <div class="sx-item-main">
-            <div class="sx-item-top"><b>${esc(title)}</b></div>
-            <div class="sx-item-sub">${subHtml}</div>
-          </div>
-          ${extra}
-          ${CHEVRON}
-        </div>`;
+        ${renderRootTabs(groups.length)}
+        ${rootTab === 'accounts' ? renderAccountsTab(groups) : renderPreferencesTab()}`;
     }
 
-    function webhookSummary(sec) {
-      const f = sec && sec.fields.find((x) => x.key === 'webhook_url');
-      return f && f.configured ? `Webhook on · ${f.value}` : 'Webhook off';
-    }
-
-    /* ---------- Level 2: Subscription Detail ---------- */
-
-    // slotName is how the pages refer to an Antigravity slot.
-    function slotName(slot) {
-      return slot === 1 ? 'the IDE account' : `account ${slot}`;
-    }
+    /* ---------- Level 2: Source Detail (Cards | Config) ---------- */
 
     function renderHero(sec, id) {
       if (id === SESSION_GROUP) {
         const g = groupOf(id) || {};
         const who = { name: g.account_name || '', email: g.email || '' };
         return `
-          <div class="sx-hero">
-            ${g.picture ? googleAvatar(who, 'web') : sourceBadge('google')}
-            <div class="sx-hero-text">
-              <div class="sx-hero-top">
+          <div class="sx-hero-top">
+            ${g.picture ? googleAvatar(who, 'web') : sourceBadge('google', true)}
+            <div class="sx-hero-meta">
+              <div class="sx-hero-name-row">
                 <b>${esc(who.name || who.email || 'Flow & Colab')}</b>
-                ${tag('Chrome')}
+                ${tag('CHROME')}
               </div>
-              <span class="sx-hero-sub">${esc(who.email ? `${who.email} · not one of your Antigravity accounts` : 'The Google account Chrome is signed in to')}</span>
+              <span class="sx-hero-sub">${esc(who.email || 'Chrome Google session')}</span>
             </div>
           </div>`;
       }
@@ -790,12 +921,12 @@
         const acc = resolveGoogleAccount(id);
         if (acc && acc.signedIn) {
           return `
-            <div class="sx-hero">
+            <div class="sx-hero-top">
               ${googleAvatar(acc)}
-              <div class="sx-hero-text">
-                <div class="sx-hero-top">
+              <div class="sx-hero-meta">
+                <div class="sx-hero-name-row">
                   <b>${esc(acc.name || acc.email || 'Google Account')}</b>
-                  ${tag(acc.tier)}
+                  ${tag(acc.tier || (acc.slot === 1 ? 'IDE' : 'OAUTH'))}
                 </div>
                 ${acc.email ? `<span class="sx-hero-sub">${esc(acc.email)}</span>` : ''}
               </div>
@@ -803,26 +934,24 @@
         }
         const slot1 = !acc || acc.slot === 1;
         return `
-          <div class="sx-hero">
-            ${sourceBadge('google')}
-            <div class="sx-hero-text">
-              <b>Google AI</b>
-              <span class="sx-hero-sub">${slot1
-                ? 'Open the Antigravity IDE, or sign in with Google'
-                : 'Sign in with Google to read this account'}</span>
+          <div class="sx-hero-top">
+            ${sourceBadge('google', true)}
+            <div class="sx-hero-meta">
+              <div class="sx-hero-name-row"><b>Google AI</b></div>
+              <span class="sx-hero-sub">${slot1 ? 'Open Antigravity IDE or sign in' : 'Sign in with Google'}</span>
             </div>
-            <button class="sx-btn primary" type="button" data-oauth-slot="${acc ? acc.slot : 1}">Sign in</button>
+            <button class="sx-btn primary sm" type="button" data-oauth-slot="${acc ? acc.slot : 1}">Sign in</button>
           </div>`;
       }
 
       const g = groupOf(id);
       const inst = instanceOf(id);
-      const label = (g && g.account_name) || (inst ? `Slot ${inst.slot}` : '');
+      const label = (g && g.account_name) || (inst ? `SLOT ${inst.slot}` : (SOURCE_META[baseId(id)]?.code || ''));
       return `
-        <div class="sx-hero">
-          ${sourceBadge(id)}
-          <div class="sx-hero-text">
-            <div class="sx-hero-top">
+        <div class="sx-hero-top">
+          ${sourceBadge(id, true)}
+          <div class="sx-hero-meta">
+            <div class="sx-hero-name-row">
               <b>${esc(sec.title)}</b>
               ${tag(label)}
             </div>
@@ -831,11 +960,24 @@
         </div>`;
     }
 
-    const FIX_TEXT = { expired_auth: 'Sign in again', error: 'Fix', unconfigured: 'Set up' };
+    const FIX_TEXT = { expired_auth: 'Re-auth', error: 'Fix', unconfigured: 'Set up' };
 
-    // renderHealth lists each collector once: a dot, its name, and either when
-    // it last ran or the one action that repairs it.
-    function renderHealth(id, provs) {
+    function healthMessage(r) {
+      if (!BROKEN.includes(r.status)) return '';
+      if (isAutoCookiePause(r)) {
+        const text = 'Waiting for Chrome to refresh your Google session — open any Google page in Chrome.';
+        return `<span class="sx-health-msg" title="${esc(text)}">${esc(text)}</span>`;
+      }
+      if (!r.error) return '';
+      let text = r.error;
+      if (r.status === 'unconfigured') {
+        if (!(r.provider === 'antigravity' && ideOffline())) return '';
+        text = 'IDE closed. Open it, or sign in under Config to read quota while closed.';
+      }
+      return `<span class="sx-health-msg" title="${esc(text)}">${esc(text)}</span>`;
+    }
+
+    function renderHealth(id, provs, activeTab) {
       if (!provs.length) return '';
       const runs = runsForProviders(provs);
       const list = provs.map((p) => runs.find((r) => r.provider === p) || { provider: p, status: 'idle' });
@@ -845,13 +987,14 @@
         const broken = BROKEN.includes(r.status);
         const dotClass = autoCookie ? 'warning' : r.status;
         const when = r.last_run ? fmtAgo(r.last_run) : (STATE_TEXT[r.status] || '');
+        const fixLabel = r.provider === 'antigravity' && r.status === 'unconfigured' && ideOffline() ? 'Sign in' : FIX_TEXT[r.status];
         const right = autoCookie
           ? '<span class="sx-health-time">Auto-recovers</span>'
-          : broken
-            ? `<button class="sx-health-fix is-${esc(r.status)}" type="button" data-nav="${esc(id)}/connection">${r.provider === 'antigravity' && r.status === 'unconfigured' && ideOffline() ? 'Sign in' : FIX_TEXT[r.status]} ›</button>`
-            : `<span class="sx-health-time">${esc(r.status === 'running' ? 'Refreshing' : when)}</span>`;
+          : broken && activeTab !== 'config'
+            ? `<button class="sx-health-fix is-${esc(r.status)}" type="button" data-detail-tab="config">${fixLabel}</button>`
+            : `<span class="sx-health-time">${esc(r.status === 'running' ? 'Syncing' : when)}</span>`;
         return `
-          <div class="sx-health-line${broken ? ' is-broken' : ''}">
+          <div class="sx-health-line">
             <span class="sx-dot ${esc(dotClass)}"></span>
             <span class="sx-health-name">${esc(name)}</span>
             ${right}
@@ -861,291 +1004,63 @@
       return `<div class="sx-health">${lines}</div>`;
     }
 
-    // healthMessage is the error under a broken collector. "Not configured"
-    // needs no words, except a closed IDE, which says what to do.
-    function healthMessage(r) {
-      if (!BROKEN.includes(r.status)) return '';
-      if (isAutoCookiePause(r)) {
-        const text = 'Waiting for Chrome to refresh your Google session — open any Google page in Chrome to update automatically.';
-        return `<span class="sx-health-msg" title="${esc(text)}">${esc(text)}</span>`;
+    function renderDetailCardsTab(g) {
+      if (!g) {
+        return `<div class="sx-card sx-card-pad"><span class="sx-card-sub">Cards appear after the first successful refresh.</span></div>`;
       }
-      if (!r.error) return '';
-      let text = r.error;
-      if (r.status === 'unconfigured') {
-        if (!(r.provider === 'antigravity' && ideOffline())) return '';
-        text = 'IDE closed. Open it, or sign in to read quota while it is closed.';
-      }
-      return `<span class="sx-health-msg" title="${esc(text)}">${esc(text)}</span>`;
-    }
+      const items = g.items || [];
+      const visCount = items.filter((it) => !it.hidden).length;
+      const canReorder = items.length > 1;
 
-    function renderSection(sec, id) {
-      const provs = providersForPage(sec, id);
-      const g = groupOf(id);
-      const inst = instanceOf(id);
-      const isGoogleExtra = /^google-\d+$/.test(id) && g && g.slot > 1;
-      const removable = isGoogleExtra || Boolean(inst);
+      const rows = items.map((it, idx) => {
+        const info = cardLiveValue(it);
+        const glyph = cardGlyph(it);
+        const lead = glyph
+          ? `<span class="sx-fam-glyph">${glyph}</span>`
+          : '<span class="sx-card-dot"></span>';
+        const orderCtl = reorderCards ? `
+          <span class="sx-order-btns">
+            <button class="sx-order-btn" type="button" data-move-item="${esc(it.id)}" data-group-id="${esc(g.id)}" data-dir="-1" title="Move up" aria-label="Move ${esc(it.label)} up"${idx === 0 ? ' disabled' : ''}>↑</button>
+            <button class="sx-order-btn" type="button" data-move-item="${esc(it.id)}" data-group-id="${esc(g.id)}" data-dir="1" title="Move down" aria-label="Move ${esc(it.label)} down"${idx === items.length - 1 ? ' disabled' : ''}>↓</button>
+          </span>` : info.right;
 
-      let cardsHtml = '';
-      if (g) {
-        const visCount = g.items.filter((it) => !it.hidden).length;
-        const rows = g.items.map((it) => {
-          const info = cardLiveValue(it);
-          const glyph = cardDotClass(it);
-          const lead = glyph.icon
-            ? `<span class="sx-fam-glyph" style="--tint: ${glyph.tint}">${glyph.icon}</span>`
-            : `<span class="sx-card-dot" style="--tint: ${glyph.tint}"></span>`;
-          return `
-            <div class="sx-row sx-sortrow${it.hidden ? ' is-hidden' : ''}" data-sort-id="${esc(it.id)}">
-              ${handle(it.label)}
-              ${lead}
-              <span class="sx-label">
-                <b>${esc(it.label)}</b>
-                ${info.sub ? `<span class="sx-help">${esc(info.sub)}</span>` : ''}
-              </span>
-              ${info.right}
-              ${visSwitch('item', it.id, !it.hidden, `Show ${it.label}`)}
-            </div>`;
-        }).join('');
-
-        cardsHtml = `
-          <section class="sx-sec">
-            <div class="sx-list">
-              <div class="sx-row">
-                <span class="sx-label">
-                  <b>Show on Home</b>
-                  ${g.hidden ? '<span class="sx-help">Hidden from Home; snapshots still refresh.</span>' : ''}
-                </span>
-                ${visSwitch('group', g.id, !g.hidden, `Show ${g.title} on Home`)}
-              </div>
-            </div>
-          </section>
-          <section class="sx-sec">
-            <div class="sx-eyebrow-bar">
-              <span class="sx-eyebrow">Cards · drag to reorder</span>
-              <span class="sx-eyebrow-meta">${g.items.length ? `${visCount} of ${g.items.length}` : 'No snapshots yet'}</span>
-            </div>
-            <div class="sx-list">
-              <div class="sx-sortlist${g.hidden ? ' muted' : ''}" data-sort="items:${esc(g.id)}">
-                ${rows || '<div class="sx-row"><span class="sx-help">Cards appear after the first successful refresh.</span></div>'}
-              </div>
-            </div>
-          </section>`;
-      }
-
-      const issue = issueText(provs);
-      const configHtml = `
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar"><span class="sx-eyebrow">Configuration</span></div>
-          <div class="sx-list">
-            ${navRow(`${id}/connection`, 'connection', 'Connection & Auth', subLine(issue, conSummary(sec, id, stateForProviders(provs))))}
-            ${navRow(`${id}/schedule`, 'schedule', 'Refresh Schedule', subLine(null, schedSummary(sec, id)))}
-          </div>
-        </section>`;
-
-      let removeHtml = '';
-      if (removable) {
-        const who = (g && (g.account_name || g.email)) || titleFor(sec, id);
-        const what = isGoogleExtra
-          ? 'Deletes this account\'s Google sign-in from Gauge. The Google account itself is not touched.'
-          : 'Deletes this account\'s key and name from Gauge.';
-        if (confirmRemove) {
-          removeHtml = `
-            <section class="sx-sec sx-danger-zone">
-              <div class="sx-confirm-bar">
-                <span>Remove <b>${esc(who)}</b> from this device?</span>
-                <div class="sx-confirm-btns">
-                  <button class="sx-btn" type="button" data-cancel-remove>Cancel</button>
-                  <button class="sx-btn danger-fill" type="button" ${isGoogleExtra ? `data-do-remove-account="${g.slot}"` : 'data-do-remove-instance'}>Remove</button>
-                </div>
-              </div>
-            </section>`;
-        } else {
-          removeHtml = `
-            <section class="sx-sec sx-danger-zone">
-              <div class="sx-list">
-                <div class="sx-row">
-                  <span class="sx-label">
-                    <b>Remove account</b>
-                    <span class="sx-help">${esc(what)}</span>
-                  </span>
-                  <button class="sx-btn danger" type="button" data-confirm-remove>Remove…</button>
-                </div>
-              </div>
-            </section>`;
-        }
-      }
-
-      return `
-        <section class="sx-sec sx-sec-hero">
-          ${renderHero(sec, id)}
-          ${renderHealth(id, provs)}
-        </section>
-        ${cardsHtml}
-        ${configHtml}
-        ${removeHtml}`;
-    }
-
-    /* ---------- Level 2: Add Subscription ---------- */
-
-    function primaryConfigured(provider, secretKey) {
-      const sec = section(provider);
-      const keyField = sec && sec.fields.find((f) => f.key === secretKey);
-      if (keyField && keyField.configured) return true;
-      const g = groupOf(provider);
-      if (g && g.items && g.items.length > 0) return true;
-      const st = stateForProviders([provider]);
-      return Boolean(st && st.status === 'ok');
-    }
-
-    function renderAdd() {
-      const accounts = accountsList();
-      const groups = layoutGroups();
-      const ccPrimary = primaryConfigured('commandcode', 'commandcode_api_key') || isSetUp(groupOf('commandcode'));
-      const ccExtras = groups.filter((g) => g.id.startsWith('commandcode-')).length;
-      const ccCount = (ccPrimary ? 1 : 0) + ccExtras;
-      const ccTotalSlots = groups.filter((g) => g.id === 'commandcode' || g.id.startsWith('commandcode-')).length;
-
-      const odPrimary = primaryConfigured('opendesign', 'opendesign_control_key') || isSetUp(groupOf('opendesign'));
-      const odExtras = groups.filter((g) => g.id.startsWith('opendesign-')).length;
-      const odCount = (odPrimary ? 1 : 0) + odExtras;
-      const odTotalSlots = groups.filter((g) => g.id === 'opendesign' || g.id.startsWith('opendesign-')).length;
-
-      const gcpSec = section('gcp');
-      const gcpProj = gcpSec && gcpSec.fields.find((f) => f.key === 'gcp_project_id');
-      const gcpTbl = gcpSec && gcpSec.fields.find((f) => f.key === 'gcp_billing_table');
-      const gcpReady = Boolean(gcpProj && gcpProj.configured && gcpTbl && gcpTbl.configured);
-
-      const googleCount = Math.max(accounts.length, isSetUp(groupOf('google')) ? 1 : 0);
-      const gcpSetUp = isSetUp(groupOf('gcp'));
-      const countTag = (n) => tag(n ? `${n} of 3` : 'Not set up');
-      const googleAtMax = accounts.length >= 3;
-      const googleAction = googleAtMax
-        ? 'aria-disabled="true"'
-        : 'data-oauth-slot="next" role="button" tabindex="0"';
-
-      const ccFull = ccTotalSlots >= 3 && ccPrimary;
-      const odFull = odTotalSlots >= 3 && odPrimary;
-      const ccTarget = ccPrimary ? 'add/commandcode' : 'commandcode/connection';
-      const odTarget = odPrimary ? 'add/opendesign' : 'opendesign/connection';
-
-      return `
-        <section class="sx-sec">
-          <p class="sx-lead">Connect a source or add another account.</p>
-          <div class="sx-list">
-            <div class="sx-item${googleAtMax ? ' is-disabled' : ''}" ${googleAction}>
-              ${sourceBadge('google')}
-              <div class="sx-item-main">
-                <div class="sx-item-top"><b>Google AI Account</b></div>
-                <div class="sx-item-sub">${subLine(null, 'Antigravity quota through Google sign-in')}</div>
-              </div>
-              ${countTag(googleCount)}
-              ${googleAtMax ? '' : CHEVRON}
-            </div>
-
-            <div class="sx-item${ccFull ? ' is-disabled' : ''}" ${ccFull ? 'aria-disabled="true"' : `data-nav="${ccTarget}" role="button" tabindex="0"`}>
-              ${sourceBadge('commandcode')}
-              <div class="sx-item-main">
-                <div class="sx-item-top"><b>Command Code Account</b></div>
-                <div class="sx-item-sub">${subLine(null, SOURCE_META.commandcode.desc)}</div>
-              </div>
-              ${countTag(ccCount)}
-              ${ccFull ? '' : CHEVRON}
-            </div>
-
-            <div class="sx-item${odFull ? ' is-disabled' : ''}" ${odFull ? 'aria-disabled="true"' : `data-nav="${odTarget}" role="button" tabindex="0"`}>
-              ${sourceBadge('opendesign')}
-              <div class="sx-item-main">
-                <div class="sx-item-top"><b>Open Design Account</b></div>
-                <div class="sx-item-sub">${subLine(null, SOURCE_META.opendesign.desc)}</div>
-              </div>
-              ${countTag(odCount)}
-              ${odFull ? '' : CHEVRON}
-            </div>
-
-            <div class="sx-item" data-nav="${gcpReady ? 'gcp' : 'gcp/connection'}" role="button" tabindex="0">
-              ${sourceBadge('gcp')}
-              <div class="sx-item-main">
-                <div class="sx-item-top"><b>Google Cloud</b></div>
-                <div class="sx-item-sub">${subLine(null, 'BigQuery billing & Gemini API')}</div>
-              </div>
-              ${tag(gcpSetUp ? 'Connected' : 'Not set up')}
-              ${CHEVRON}
-            </div>
-          </div>
-        </section>`;
-    }
-
-    /* ---------- Level 2: General & Appearance ---------- */
-
-    function themePreviewThumb(mode) {
-      if (mode === 'auto') {
         return `
-          <span class="sx-tthumb is-auto" aria-hidden="true">
-            <span class="sx-tthumb-half is-light"><i></i><i></i></span>
-            <span class="sx-tthumb-half is-dark"><i></i><i></i></span>
-          </span>`;
-      }
-      return `
-        <span class="sx-tthumb is-${mode}" aria-hidden="true">
-          <span class="sx-tthumb-bar"></span>
-          <span class="sx-tthumb-ticks"><i></i><i></i><i></i><u></u></span>
-        </span>`;
-    }
-
-    function renderGeneral(sec) {
-      const theme = localStorage.getItem('gauge-theme') || 'auto';
-      const iconField = sec.fields.find((f) => f.key === ICON_KEY);
-      const themeCards = THEMES.map(([val, label, sub]) => `
-        <button class="sx-vis-card" type="button" role="radio" data-theme-choice="${val}" aria-checked="${val === theme}">
-          ${themePreviewThumb(val)}
-          <b>${esc(label)}</b>
-          <span>${esc(sub)}</span>
-        </button>`).join('');
-
-      const iconCards = iconField ? (iconField.options || []).map((o) => `
-        <button class="sx-vis-card sx-icon-card" type="button" role="radio" data-icon-choice="${esc(o)}" aria-checked="${o === iconField.value}">
-          <span class="sx-icon-stage">
-            <img data-icon-thumb src="/mark.svg?icon=${encodeURIComponent(o)}" width="30" height="30" alt="" />
-            <span class="sx-tray-pill" title="Menu bar template">${TRAY_GLYPH_SVG[o] || ''}<span>21:09</span></span>
-          </span>
-          <b>${esc(ICON_LABELS[o] || o)}</b>
-          <span>${esc(ICON_DESC[o] || '')}</span>
-        </button>`).join('') : '';
+          <div class="sx-row${it.hidden ? ' is-hidden' : ''}">
+            ${lead}
+            <span class="sx-label">
+              <b>${esc(it.label)}</b>
+              ${info.sub ? `<span class="sx-help">${esc(info.sub)}</span>` : ''}
+            </span>
+            ${orderCtl}
+            ${visSwitch('item', it.id, !it.hidden, `Show ${it.label}`)}
+          </div>`;
+      }).join('');
 
       return `
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar"><span class="sx-eyebrow">Theme</span></div>
-          <div class="sx-theme-grid" role="radiogroup" aria-label="Theme">${themeCards}</div>
-        </section>
-        ${iconCards ? `
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar"><span class="sx-eyebrow">App &amp; menu bar icon</span></div>
-          <div class="sx-icon-grid" role="radiogroup" aria-label="Icon">${iconCards}</div>
-        </section>` : ''}
-        ${appVersion ? `
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar"><span class="sx-eyebrow">About</span></div>
-          <div class="sx-list">
-            <div class="sx-item sx-item-static">
-              <span class="sx-badge" style="--tint: var(--sx-neutral)"><img class="sx-mini-mark" src="/mark.svg" width="18" height="18" alt="" /></span>
-              <div class="sx-item-main">
-                <div class="sx-item-top"><b>Gauge</b></div>
-                <div class="sx-item-sub">${subLine(null, appUpdate ? `Release ${appUpdate} available` : 'Up to date')}</div>
-              </div>
-              ${tag(appVersion)}
+        <div class="sx-card">
+          <div class="sx-rows">
+            <div class="sx-row">
+              <span class="sx-label">
+                <b>Show on Home</b>
+                <span class="sx-help">${g.hidden ? 'Hidden from Overview; still refreshes in background.' : 'Visible in the Overview popover.'}</span>
+              </span>
+              ${visSwitch('group', g.id, !g.hidden, `Show ${g.title} on Home`)}
             </div>
           </div>
-        </section>` : ''}`;
+        </div>
+        <div class="sx-sec-bar">
+          <span class="sx-sec-title">Quota cards</span>
+          <div class="sx-sec-actions">
+            <span class="sx-sec-meta">${items.length ? `${visCount}/${items.length}` : '0'}</span>
+            ${canReorder ? `<button class="sx-text-btn${reorderCards ? ' is-active' : ''}" type="button" data-toggle-reorder="cards">${reorderCards ? 'Done' : 'Reorder'}</button>` : ''}
+          </div>
+        </div>
+        <div class="sx-card${g.hidden ? ' sx-dimmed' : ''}">
+          <div class="sx-rows">
+            ${rows || '<div class="sx-row"><span class="sx-help">Cards appear after the first successful refresh.</span></div>'}
+          </div>
+        </div>`;
     }
-
-    // proxySummary names the route in one line for the General and index rows.
-    function proxySummary(sec) {
-      const f = sec && sec.fields.find((x) => x.key === 'proxy_url');
-      if (!f || !f.configured) return 'Automatic (system proxy)';
-      return f.value;
-    }
-
-    /* ---------- Level 3: Connection & Auth ---------- */
 
     function labelBlock(f) {
       return `<span class="sx-label"><b>${esc(f.label)}</b>${f.help ? `<span class="sx-help">${esc(f.help)}</span>` : ''}</span>`;
@@ -1154,13 +1069,7 @@
     function renderSecret(f, autoOpen = false) {
       const key = esc(f.key);
       const isEditing = editing === f.key || (autoOpen && !f.configured);
-      const state = f.configured
-        ? `<span class="sx-secret-pill is-set">${esc(f.value || 'Saved')}</span>`
-        : `<span class="sx-secret-pill">${f.optional ? 'Not set' : 'Required'}</span>`;
-      const buttons = f.configured
-        ? `<button class="sx-btn" type="button" data-edit="${key}">Replace</button>
-           <button class="sx-btn danger" type="button" data-clear="${key}">Remove</button>`
-        : `<button class="sx-btn" type="button" data-edit="${key}">Set…</button>`;
+      const isConfirming = confirmKey === `clear:${f.key}`;
 
       if (isEditing) {
         const ctl = f.multiline
@@ -1172,12 +1081,31 @@
             <div class="sx-editor">
               ${ctl}
               <div class="sx-editor-actions">
-                ${autoOpen && !f.configured ? '' : '<button class="sx-btn" type="button" data-cancel>Cancel</button>'}
-                <button class="sx-btn primary" type="button" data-save-secret="${key}">Save</button>
+                ${autoOpen && !f.configured ? '' : '<button class="sx-btn sm" type="button" data-cancel>Cancel</button>'}
+                <button class="sx-btn primary sm" type="button" data-save-secret="${key}">Save</button>
               </div>
             </div>
           </div>`;
       }
+
+      if (isConfirming) {
+        return `
+          <div class="sx-confirm-bar">
+            <span>Remove saved <b>${esc(f.label)}</b>?</span>
+            <div class="sx-confirm-btns">
+              <button class="sx-btn sm" type="button" data-cancel-confirm>Cancel</button>
+              <button class="sx-btn danger-fill sm" type="button" data-clear-confirmed="${key}">Remove</button>
+            </div>
+          </div>`;
+      }
+
+      const state = f.configured
+        ? `<span class="sx-secret-pill is-set">${esc(f.value || 'Saved')}</span>`
+        : `<span class="sx-secret-pill">${f.optional ? 'Not set' : 'Required'}</span>`;
+      const buttons = f.configured
+        ? `<button class="sx-btn sm" type="button" data-edit="${key}">Replace</button>
+           <button class="sx-btn danger sm" type="button" data-confirm="clear:${key}">Remove</button>`
+        : `<button class="sx-btn sm" type="button" data-edit="${key}">Set…</button>`;
 
       return `
         <div class="sx-row stack" data-key="${key}">
@@ -1222,7 +1150,7 @@
             <span class="sx-num">${input}${f.unit ? `<i>${esc(f.unit)}</i>` : ''}</span>
           </div>`;
       }
-      if ((f.placeholder || '').length <= 20 && (value || '').length <= 20) {
+      if ((f.placeholder || '').length <= 18 && (value || '').length <= 18) {
         return `
           <div class="sx-row" data-key="${key}">
             ${labelBlock(f)}
@@ -1237,177 +1165,9 @@
         </div>`;
     }
 
-    // renderSignIn is one slot's Gauge sign-in as a plain row. Its button
-    // follows the state: none when the sign-in works, "Sign in again" only
-    // when Google rejected it, and for slot 1, which the IDE covers, a quiet
-    // "Set up" instead of a call to action.
-    function renderSignIn(id) {
-      const acc = resolveGoogleAccount(id);
-      if (!acc) return '';
-      const slot1 = acc.slot === 1;
-      const email = slot1 ? acc.signInEmail : acc.email;
-      const btn = (cls, text) => `<button class="sx-btn${cls}" type="button" data-oauth-slot="${acc.slot}">${text}</button>`;
-
-      if (!acc.oauth) {
-        return `
-          <div class="sx-list">
-            <div class="sx-row">
-              <span class="sx-label">
-                <b>Google sign-in</b>
-                <span class="sx-help">${slot1
-                  ? 'Optional. Lets Gauge read quota while the IDE is closed.'
-                  : 'Needed to read this account.'}</span>
-              </span>
-              ${slot1 ? btn('', 'Set up') : btn(' primary', 'Sign in with Google')}
-            </div>
-          </div>`;
-      }
-
-      let help;
-      if (acc.authExpired) {
-        help = 'Google rejected this sign-in. Sign in again to keep reading it.';
-      } else if (acc.duplicateOf) {
-        help = `Same account as ${slotName(acc.duplicateOf)}; its quota shows there.`;
-      } else if (slot1 && acc.ideEmail && email && !sameEmail(acc.ideEmail, email)) {
-        help = `Not the IDE's account (${acc.ideEmail}). Used only while the IDE is closed.`;
-      } else if (slot1) {
-        const src = overview && overview.sources && overview.sources.antigravity;
-        help = src === 'cloud_api' && acc.ideUp
-          ? 'Active — fallback while the IDE quota is unavailable or stale.'
-          : 'Used while the IDE is closed, or when IDE quota is stale.';
-      } else {
-        help = 'Read from the Cloud Code API, whether or not the IDE runs.';
-      }
-      const right = acc.authExpired
-        ? btn(' primary', 'Sign in again')
-        : `${tag('Signed in')}${slot1 ? '<button class="sx-btn danger" type="button" data-sign-out="1">Sign out</button>' : ''}`;
-      return `
-        <div class="sx-list">
-          <div class="sx-row">
-            <span class="sx-label">
-              <b>${esc(email || 'Google account')}</b>
-              <span class="sx-help">${esc(help)}</span>
-            </span>
-            ${right}
-          </div>
-        </div>`;
-    }
-
-    function sameEmail(a, b) {
-      return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
-    }
-
-    // renderIDECard is slot 1's local IDE channel.
-    function renderIDECard() {
-      const acc = resolveGoogleAccount('google');
-      const src = overview && overview.sources && overview.sources.antigravity;
-      const running = Boolean((acc && acc.ideUp) || src === 'local_ide');
-      const email = acc && acc.ideEmail;
-      const state = running ? 'Running' : src === 'cloud_api' || src === 'ide_offline' ? 'Not running' : '';
-      const help = email
-        ? (running
-          ? (src === 'cloud_api'
-            ? 'Running, but returned no fresh quota; using Google sign-in.'
-            : 'Read from the IDE over loopback; no network request.')
-          : 'Shown from the last time the IDE ran.')
-        : 'Open the Antigravity IDE and sign in; Gauge picks the account up from it.';
-      return `
-        <div class="sx-list">
-          <div class="sx-row">
-            <span class="sx-label">
-              <b>${esc(email || 'No IDE account yet')}</b>
-              <span class="sx-help">${esc(help)}</span>
-            </span>
-            ${state ? tag(state) : ''}
-          </div>
-        </div>`;
-    }
-
-    // renderCookies is the Flow & Colab block, shown on the page of whichever
-    // group holds them.
-    function renderCookies() {
-      const fields = section('google').fields;
-      const chromeSwitch = fields.find((f) => f.key === 'browser_cookies');
-      const cookieFields = fields.filter((f) => f.key === 'flow_cookie' || f.key === 'colab_cookie');
-      const chromeOn = chromeSwitch && chromeSwitch.value === 'chrome';
-      return `
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar">
-            <span class="sx-eyebrow">Flow &amp; Colab cookies</span>
-            ${chromeOn ? '<span class="sx-eyebrow-meta">Via Chrome</span>' : ''}
-          </div>
-          <div class="sx-list">
-            ${chromeSwitch ? renderField(chromeSwitch) : ''}
-            <div class="${chromeOn ? 'sx-dimmed' : ''}">
-              ${cookieFields.map(renderField).join('')}
-            </div>
-          </div>
-          <p class="sx-hint">Flow and Colab are listed with the Antigravity account whose email matches the cookie's Google account, or on their own when none does.</p>
-        </section>`;
-    }
-
-    function renderConnection(sec, id) {
-      const inst = instanceOf(id);
-      const provs = providersForPage(sec, id);
-      const cookies = provs.includes('google-flow') || provs.includes('colab') ? renderCookies() : '';
-
-      if (id === SESSION_GROUP) return cookies;
-
-      // Extra Google identity (slot 2 or 3): Gauge's sign-in is its only source.
-      if (/^google-\d+$/.test(id)) {
-        return `
-          <section class="sx-sec">
-            <div class="sx-eyebrow-bar"><span class="sx-eyebrow">Google sign-in</span></div>
-            ${renderSignIn(id)}
-            <p class="sx-hint">The IDE only knows the account it is signed in to, so this account is read through Gauge's own sign-in.</p>
-          </section>
-          ${cookies}`;
-      }
-
-      const fields = fieldsForConnection(sec, id);
-      if (id === 'google') {
-        return `
-          <section class="sx-sec">
-            <div class="sx-eyebrow-bar"><span class="sx-eyebrow">Antigravity IDE</span></div>
-            ${renderIDECard()}
-          </section>
-          <section class="sx-sec">
-            <div class="sx-eyebrow-bar"><span class="sx-eyebrow">While the IDE is closed</span></div>
-            ${renderSignIn('google')}
-          </section>
-          ${cookies}`;
-      }
-
-      if (sec.id === 'gcp') {
-        const exportKeys = ['gcp_project_id', 'gcp_billing_table', 'gcp_initial_credits', 'gcp_currency'];
-        const exportFields = fields.filter((f) => exportKeys.includes(f.key));
-        const authFields = fields.filter((f) => !exportKeys.includes(f.key));
-        return `
-          <section class="sx-sec">
-            <div class="sx-eyebrow-bar"><span class="sx-eyebrow">BigQuery export</span></div>
-            <div class="sx-list">${exportFields.map(renderField).join('')}</div>
-          </section>
-          <section class="sx-sec">
-            <div class="sx-eyebrow-bar"><span class="sx-eyebrow">Authentication</span></div>
-            <div class="sx-list">${authFields.map(renderField).join('')}</div>
-            <p class="sx-hint">Falls back to Application Default Credentials (gcloud auth) when both fields are empty.</p>
-          </section>`;
-      }
-
-      // Command Code, Open Design, or generic source: open the credential input
-      // straight away when no key is stored yet so onboarding takes one step.
-      const autoOpenSecret = sec.id === 'commandcode' || sec.id === 'opendesign';
-      return `
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar"><span class="sx-eyebrow">${inst ? 'Account credentials' : 'Credentials'}</span></div>
-          <div class="sx-list">${fields.map((f) => (f.kind === 'secret' ? renderSecret(f, autoOpenSecret) : renderField(f))).join('')}</div>
-        </section>`;
-    }
-
-    /* ---------- Level 3: Refresh Schedule ---------- */
-
-    function renderSchedule(sec, id) {
+    function renderScheduleCard(sec, id) {
       const fields = fieldsForSchedule(sec, id);
+      if (!fields.length) return '';
       const provs = providersForPage(sec, id);
       const runs = runsForProviders(provs);
 
@@ -1438,29 +1198,328 @@
                 <i>min</i>
               </span>
             </div>
-            <div class="sx-presets" role="group" aria-label="${esc(f.label)} presets">${chips}</div>
+            <div class="sx-chips" role="group" aria-label="${esc(f.label)} presets">${chips}</div>
           </div>`;
       }).join('');
 
       return `
-        <section class="sx-sec">
-          <div class="sx-list">${blocks || '<div class="sx-row"><span class="sx-help">No configurable intervals for this source.</span></div>'}</div>
-        </section>`;
+        <div class="sx-sec-bar"><span class="sx-sec-title">Refresh interval</span></div>
+        <div class="sx-card"><div class="sx-rows">${blocks}</div></div>`;
     }
 
-    /* ---------- Level 3: Add Instance Form ---------- */
+    function renderSignInCard(id) {
+      const acc = resolveGoogleAccount(id);
+      if (!acc) return '';
+      const slot1 = acc.slot === 1;
+      const email = slot1 ? acc.signInEmail : acc.email;
+      const btn = (cls, text) => `<button class="sx-btn sm${cls}" type="button" data-oauth-slot="${acc.slot}">${text}</button>`;
+
+      if (!acc.oauth) {
+        return `
+          <div class="sx-card">
+            <div class="sx-rows">
+              <div class="sx-row">
+                <span class="sx-label">
+                  <b>Google sign-in</b>
+                  <span class="sx-help">${slot1 ? 'Optional fallback when Antigravity IDE is closed.' : 'Required to read this account.'}</span>
+                </span>
+                ${slot1 ? btn('', 'Set up') : btn(' primary', 'Sign in')}
+              </div>
+            </div>
+          </div>`;
+      }
+
+      if (confirmKey === `sign-out:${acc.slot}`) {
+        return `
+          <div class="sx-card">
+            <div class="sx-confirm-bar">
+              <span>Sign out <b>${esc(email || 'Google account')}</b> from Gauge?</span>
+              <div class="sx-confirm-btns">
+                <button class="sx-btn sm" type="button" data-cancel-confirm>Cancel</button>
+                <button class="sx-btn danger-fill sm" type="button" data-sign-out="${acc.slot}">Sign out</button>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      let help;
+      if (acc.authExpired) help = 'Google rejected this sign-in. Sign in again to restore.';
+      else if (acc.duplicateOf) help = `Same account as ${slotName(acc.duplicateOf)}.`;
+      else if (slot1 && acc.ideEmail && email && !sameEmail(acc.ideEmail, email)) help = `Differs from IDE (${acc.ideEmail}); used when IDE is closed.`;
+      else if (slot1) help = 'Fallback when IDE is closed or quota is stale.';
+      else help = 'Read via Cloud Code API independently of the IDE.';
+
+      const right = acc.authExpired
+        ? btn(' primary', 'Re-auth')
+        : (slot1 ? `<button class="sx-btn danger sm" type="button" data-confirm="sign-out:${acc.slot}">Sign out</button>` : '');
+
+      return `
+        <div class="sx-card">
+          <div class="sx-rows">
+            <div class="sx-row">
+              <span class="sx-label">
+                <span class="sx-hero-name-row">
+                  <b>${esc(email || 'Google account')}</b>
+                  ${acc.authExpired ? '' : tag('SIGNED IN')}
+                </span>
+                <span class="sx-help">${esc(help)}</span>
+              </span>
+              ${right}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderIDECard() {
+      const acc = resolveGoogleAccount('google');
+      const src = overview && overview.sources && overview.sources.antigravity;
+      const running = Boolean((acc && acc.ideUp) || src === 'local_ide');
+      const email = acc && acc.ideEmail;
+      const pill = running
+        ? '<span class="sx-pill is-ok">Running</span>'
+        : (src === 'cloud_api' || src === 'ide_offline' ? '<span class="sx-pill">Offline</span>' : '');
+      const help = email
+        ? (running ? 'Read locally over loopback; zero external requests.' : 'Cached from the last time the IDE ran.')
+        : 'Open Antigravity IDE and sign in; Gauge detects it automatically.';
+      return `
+        <div class="sx-card">
+          <div class="sx-rows">
+            <div class="sx-row">
+              <span class="sx-label">
+                <b>${esc(email || 'No IDE account detected')}</b>
+                <span class="sx-help">${esc(help)}</span>
+              </span>
+              ${pill}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderCookiesCard() {
+      const fields = section('google').fields;
+      const chromeSwitch = fields.find((f) => f.key === 'browser_cookies');
+      const cookieFields = fields.filter((f) => f.key === 'flow_cookie' || f.key === 'colab_cookie');
+      const chromeOn = chromeSwitch && chromeSwitch.value === 'chrome';
+      return `
+        <div class="sx-sec-bar">
+          <span class="sx-sec-title">Flow &amp; Colab cookies</span>
+          ${chromeOn ? '<span class="sx-sec-meta">Chrome</span>' : ''}
+        </div>
+        <div class="sx-card">
+          <div class="sx-rows">
+            ${chromeSwitch ? renderField(chromeSwitch) : ''}
+            <div class="${chromeOn ? 'sx-dimmed' : ''}">
+              ${cookieFields.map(renderField).join('')}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderConnectionCards(sec, id) {
+      const inst = instanceOf(id);
+      const provs = providersForPage(sec, id);
+      const cookies = provs.includes('google-flow') || provs.includes('colab') ? renderCookiesCard() : '';
+
+      if (id === SESSION_GROUP) return cookies;
+
+      if (/^google-\d+$/.test(id)) {
+        return `
+          <div class="sx-sec-bar"><span class="sx-sec-title">Google sign-in</span></div>
+          ${renderSignInCard(id)}
+          ${cookies}`;
+      }
+
+      if (id === 'google') {
+        return `
+          <div class="sx-sec-bar"><span class="sx-sec-title">Antigravity IDE</span></div>
+          ${renderIDECard()}
+          <div class="sx-sec-bar"><span class="sx-sec-title">Cloud fallback</span></div>
+          ${renderSignInCard('google')}
+          ${cookies}`;
+      }
+
+      const fields = fieldsForConnection(sec, id);
+      if (sec.id === 'gcp') {
+        const exportKeys = ['gcp_project_id', 'gcp_billing_table', 'gcp_initial_credits', 'gcp_currency'];
+        const exportFields = fields.filter((f) => exportKeys.includes(f.key));
+        const authFields = fields.filter((f) => !exportKeys.includes(f.key));
+        return `
+          <div class="sx-sec-bar"><span class="sx-sec-title">BigQuery export</span></div>
+          <div class="sx-card"><div class="sx-rows">${exportFields.map(renderField).join('')}</div></div>
+          <div class="sx-sec-bar"><span class="sx-sec-title">Authentication</span></div>
+          <div class="sx-card"><div class="sx-rows">${authFields.map(renderField).join('')}</div></div>
+          <p class="sx-tip">Falls back to Application Default Credentials (gcloud auth) when empty.</p>`;
+      }
+
+      const autoOpenSecret = sec.id === 'commandcode' || sec.id === 'opendesign';
+      return `
+        <div class="sx-sec-bar"><span class="sx-sec-title">${inst ? 'Account credentials' : 'Credentials'}</span></div>
+        <div class="sx-card"><div class="sx-rows">${fields.map((f) => (f.kind === 'secret' ? renderSecret(f, autoOpenSecret) : renderField(f))).join('')}</div></div>`;
+    }
+
+    function renderDangerCard(sec, id, g) {
+      const inst = instanceOf(id);
+      const isGoogleExtra = /^google-\d+$/.test(id) && g && g.slot > 1;
+      if (!isGoogleExtra && !inst) return '';
+
+      const who = (g && (g.account_name || g.email)) || titleFor(sec, id);
+      const what = isGoogleExtra
+        ? 'Removes this Google sign-in from Gauge only.'
+        : 'Removes this account key and label from Gauge.';
+
+      if (confirmKey === 'remove-account') {
+        return `
+          <div class="sx-card">
+            <div class="sx-confirm-bar">
+              <span>Remove <b>${esc(who)}</b> from this device?</span>
+              <div class="sx-confirm-btns">
+                <button class="sx-btn sm" type="button" data-cancel-confirm>Cancel</button>
+                <button class="sx-btn danger-fill sm" type="button" ${isGoogleExtra ? `data-do-remove-account="${g.slot}"` : 'data-do-remove-instance'}>Remove</button>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      return `
+        <div class="sx-card">
+          <div class="sx-rows">
+            <div class="sx-row">
+              <span class="sx-label">
+                <b>Remove account</b>
+                <span class="sx-help">${esc(what)}</span>
+              </span>
+              <button class="sx-btn danger sm" type="button" data-confirm="remove-account">Remove…</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderSection(sec, id, activeTab) {
+      const provs = providersForPage(sec, id);
+      const g = groupOf(id);
+      const itemCount = g && g.items ? g.items.length : 0;
+
+      const tabs = `
+        <div class="sx-tabs" role="tablist" aria-label="Account sections">
+          <button class="sx-tab" type="button" role="tab" data-detail-tab="cards" aria-selected="${activeTab === 'cards'}">
+            <span>Cards</span>
+            ${itemCount ? `<span class="sx-tab-count">${itemCount}</span>` : ''}
+          </button>
+          <button class="sx-tab" type="button" role="tab" data-detail-tab="config" aria-selected="${activeTab === 'config'}">
+            <span>Config</span>
+          </button>
+        </div>`;
+
+      const body = activeTab === 'cards'
+        ? renderDetailCardsTab(g)
+        : `
+          ${renderScheduleCard(sec, id)}
+          ${renderConnectionCards(sec, id)}
+          ${renderDangerCard(sec, id, g)}`;
+
+      return `
+        <div class="sx-hero-card">
+          ${renderHero(sec, id)}
+          ${renderHealth(id, provs, activeTab)}
+        </div>
+        ${tabs}
+        ${body}`;
+    }
+
+    /* ---------- Level 2: Add Subscription & Add Instance ---------- */
+
+    function primaryConfigured(provider, secretKey) {
+      const sec = section(provider);
+      const keyField = sec && sec.fields.find((f) => f.key === secretKey);
+      if (keyField && keyField.configured) return true;
+      const g = groupOf(provider);
+      if (g && g.items && g.items.length > 0) return true;
+      const st = stateForProviders([provider]);
+      return Boolean(st && st.status === 'ok');
+    }
+
+    function renderAdd() {
+      const accounts = accountsList();
+      const groups = layoutGroups();
+      const ccPrimary = primaryConfigured('commandcode', 'commandcode_api_key') || isSetUp(groupOf('commandcode'));
+      const ccExtras = groups.filter((g) => g.id.startsWith('commandcode-')).length;
+      const ccCount = (ccPrimary ? 1 : 0) + ccExtras;
+      const ccTotalSlots = groups.filter((g) => g.id === 'commandcode' || g.id.startsWith('commandcode-')).length;
+
+      const odPrimary = primaryConfigured('opendesign', 'opendesign_control_key') || isSetUp(groupOf('opendesign'));
+      const odExtras = groups.filter((g) => g.id.startsWith('opendesign-')).length;
+      const odCount = (odPrimary ? 1 : 0) + odExtras;
+      const odTotalSlots = groups.filter((g) => g.id === 'opendesign' || g.id.startsWith('opendesign-')).length;
+
+      const gcpSec = section('gcp');
+      const gcpProj = gcpSec && gcpSec.fields.find((f) => f.key === 'gcp_project_id');
+      const gcpTbl = gcpSec && gcpSec.fields.find((f) => f.key === 'gcp_billing_table');
+      const gcpReady = Boolean(gcpProj && gcpProj.configured && gcpTbl && gcpTbl.configured);
+
+      const googleCount = Math.max(accounts.length, isSetUp(groupOf('google')) ? 1 : 0);
+      const gcpSetUp = isSetUp(groupOf('gcp'));
+      const countTag = (n) => tag(n ? `${n}/3` : 'NEW');
+      const googleAtMax = accounts.length >= 3;
+      const ccFull = ccTotalSlots >= 3 && ccPrimary;
+      const odFull = odTotalSlots >= 3 && odPrimary;
+      const ccTarget = ccPrimary ? 'add/commandcode' : 'commandcode/connection';
+      const odTarget = odPrimary ? 'add/opendesign' : 'opendesign/connection';
+
+      return `
+        <p class="sx-tip">Connect a new provider or add another account slot.</p>
+        <div class="sx-card">
+          <div class="sx-rows">
+            <div class="sx-row${googleAtMax ? ' is-disabled' : ' is-clickable'}" ${googleAtMax ? 'aria-disabled="true"' : 'data-oauth-slot="next" role="button" tabindex="0"'}>
+              ${sourceBadge('google')}
+              <span class="sx-label">
+                <b>Google AI Account</b>
+                <span class="sx-help">Antigravity quota via Google sign-in</span>
+              </span>
+              ${countTag(googleCount)}
+              ${googleAtMax ? '' : CHEVRON}
+            </div>
+            <div class="sx-row${ccFull ? ' is-disabled' : ' is-clickable'}" ${ccFull ? 'aria-disabled="true"' : `data-nav="${ccTarget}" role="button" tabindex="0"`}>
+              ${sourceBadge('commandcode')}
+              <span class="sx-label">
+                <b>Command Code</b>
+                <span class="sx-help">${esc(SOURCE_META.commandcode.desc)}</span>
+              </span>
+              ${countTag(ccCount)}
+              ${ccFull ? '' : CHEVRON}
+            </div>
+            <div class="sx-row${odFull ? ' is-disabled' : ' is-clickable'}" ${odFull ? 'aria-disabled="true"' : `data-nav="${odTarget}" role="button" tabindex="0"`}>
+              ${sourceBadge('opendesign')}
+              <span class="sx-label">
+                <b>Open Design</b>
+                <span class="sx-help">${esc(SOURCE_META.opendesign.desc)}</span>
+              </span>
+              ${countTag(odCount)}
+              ${odFull ? '' : CHEVRON}
+            </div>
+            <div class="sx-row is-clickable" data-nav="${gcpReady ? 'gcp' : 'gcp/connection'}" role="button" tabindex="0">
+              ${sourceBadge('gcp')}
+              <span class="sx-label">
+                <b>Google Cloud</b>
+                <span class="sx-help">BigQuery billing &amp; Gemini API</span>
+              </span>
+              ${tag(gcpSetUp ? 'LIVE' : 'NEW')}
+              ${CHEVRON}
+            </div>
+          </div>
+        </div>`;
+    }
 
     function renderAddInstance(provider) {
       const sec = section(provider);
       const title = sec ? sec.title : provider;
       const secretField = sec && sec.fields.find((f) => f.kind === 'secret');
       return `
-        <section class="sx-sec">
-          <div class="sx-hero">
-            ${sourceBadge(provider)}
-            <div class="sx-hero-text">
-              <b>New ${esc(title)}</b>
-              <span class="sx-hero-sub">Tracked as its own subscription in the menu bar.</span>
+        <div class="sx-card sx-card-pad">
+          <div class="sx-hero-top">
+            ${sourceBadge(provider, true)}
+            <div class="sx-hero-meta">
+              <div class="sx-hero-name-row"><b>New ${esc(title)}</b></div>
+              <span class="sx-hero-sub">Tracked as its own card group in Overview.</span>
             </div>
           </div>
           <div class="sx-form">
@@ -1471,62 +1530,18 @@
             <label class="sx-field-block">
               <span class="sx-field-lbl">${esc(secretField ? secretField.label : 'API key')} <i>(optional)</i></span>
               <input class="sx-input" data-new-instance-secret type="password" placeholder="${esc(secretField ? secretField.placeholder : '')}" autocomplete="off" spellcheck="false" />
-              <span class="sx-help">Stored encrypted on this device. You can also add or replace it later.</span>
+              <span class="sx-help">Stored encrypted on this device. You can add or replace it later.</span>
             </label>
             <div class="sx-form-actions">
               <button class="sx-btn" type="button" data-back>Cancel</button>
               <button class="sx-btn primary" type="button" data-create-instance="${esc(provider)}">Add account</button>
             </div>
           </div>
-        </section>`;
+        </div>`;
     }
 
-    /* ---------- Level 3: Alert Webhook ---------- */
+    /* ---------- Network status & proxy test ---------- */
 
-    function renderWebhook(sec) {
-      const f = sec && sec.fields.find((x) => x.key === 'webhook_url');
-      if (!f) return '<p class="sx-empty">Webhook setting unavailable.</p>';
-      return `
-        <section class="sx-sec">
-          <p class="sx-lead">POSTs JSON when a source changes state.</p>
-          <div class="sx-list">${renderSecret(f, true)}</div>
-        </section>
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar"><span class="sx-eyebrow">Payload format</span></div>
-          <pre class="sx-code">{
-  "text": "Gauge · antigravity: Claude &amp; GPT models at 12%",
-  "provider": "antigravity",
-  "message": "Claude &amp; GPT models at 12%",
-  "source": "gauge"
-}</pre>
-        </section>`;
-    }
-
-    /* ---------- Level 3: Network (proxy) ---------- */
-
-    function renderNetwork(sec) {
-      const f = sec && sec.fields.find((x) => x.key === 'proxy_url');
-      if (!f) return '<p class="sx-empty">Proxy setting unavailable.</p>';
-      return `
-        <section class="sx-sec">
-          <div class="sx-list">${renderField(f)}</div>
-          <div class="sx-form-actions">
-            <button class="sx-btn" type="button" data-proxy-test>Test request</button>
-            <button class="sx-btn primary" type="button" data-proxy-detect>Detect local proxy</button>
-          </div>
-        </section>
-        <section class="sx-sec">
-          <div class="sx-eyebrow-bar"><span class="sx-eyebrow">Current route</span></div>
-          <div class="sx-net">
-            <span class="sx-tag" data-net-pill>Checking…</span>
-            <span class="sx-net-text" data-net-text></span>
-          </div>
-          <div class="sx-net-found" data-net-found hidden></div>
-          <p class="sx-hint">Calls to 127.0.0.1 (the Antigravity IDE) never use the proxy.</p>
-        </section>`;
-    }
-
-    // netStatus paints the saved route without touching the network.
     async function netStatus() {
       try {
         const res = await api('/api/proxy');
@@ -1541,26 +1556,23 @@
       const text = root.querySelector('[data-net-text]');
       if (!pill || !text) return;
       if (!cfg) {
-        pill.className = 'sx-tag';
+        pill.className = 'sx-pill';
         pill.textContent = 'Unknown';
         text.textContent = error || '';
         return;
       }
-      const origin = { setting: 'custom', environment: 'environment', system: 'system proxy' }[cfg.source];
+      const origin = { setting: 'custom', environment: 'env', system: 'system' }[cfg.source];
       if (cfg.url) {
-        pill.className = 'sx-tag';
+        pill.className = 'sx-pill is-ok';
         pill.textContent = cfg.source === 'setting' ? 'Custom' : 'Automatic';
         text.textContent = `${cfg.url}${origin && cfg.source !== 'setting' ? ` · ${origin}` : ''}`;
       } else {
-        pill.className = 'sx-tag';
+        pill.className = 'sx-pill';
         pill.textContent = 'Direct';
-        text.textContent = cfg.source === 'setting' ? 'proxy off' : 'no proxy configured';
+        text.textContent = cfg.source === 'setting' ? 'Proxy disabled' : 'No proxy configured';
       }
     }
 
-    // runProxyCheck probes the saved route (or what the field currently holds)
-    // and lists the local proxies that answered, so a new machine needs one
-    // click instead of a research session.
     async function runProxyCheck() {
       const input = root.querySelector('[data-text="proxy_url"]');
       const proxy = input ? input.value.trim() : '';
@@ -1572,26 +1584,26 @@
         const text = root.querySelector('[data-net-text]');
         if (text) {
           text.textContent = res.ok
-            ? `reached Google in ${Math.max(1, res.latency_ms)} ms`
-            : `failed — ${res.error || 'no answer'}`;
+            ? `Reached Google in ${Math.max(1, res.latency_ms)} ms`
+            : `Failed — ${res.error || 'no response'}`;
           text.dataset.state = res.ok ? 'ok' : 'error';
         }
         if (found) {
           const cands = res.candidates || [];
           found.hidden = false;
           found.innerHTML = cands.length
-            ? `<span class="sx-net-found-head">Local proxies</span>${cands.map((c) => `
-                <button class="sx-chip" type="button" data-proxy-use="${esc(c.url)}" aria-label="Use ${esc(c.url)}">
-                  ${esc(c.url.replace(/^http:\/\//, ''))}<i>${Math.max(1, c.latency_ms)} ms</i>
-                </button>`).join('')}`
-            : `<span class="sx-sub-dim">No local proxy answered on the usual ports (Clash, Surge, v2rayN).</span>`;
+            ? `<span class="sx-net-found-head">Detected local proxies</span><div class="sx-chips">${cands.map((c) => `
+                <button class="sx-chip" type="button" data-proxy-use="${esc(c.url)}" title="Use ${esc(c.url)}">
+                  ${esc(c.url.replace(/^http:\/\//, ''))}<i>${Math.max(1, c.latency_ms)}ms</i>
+                </button>`).join('')}</div>`
+            : '<span class="sx-card-sub">No local proxy answered on standard ports (Clash, Surge, v2rayN).</span>';
           if (opts.onRender) opts.onRender();
         }
       } catch (err) {
         toast(err.message);
         if (found) {
           found.hidden = false;
-          found.innerHTML = `<span class="sx-sub-dim">${esc(err.message)}</span>`;
+          found.innerHTML = `<span class="sx-card-sub">${esc(err.message)}</span>`;
         }
       } finally {
         for (const b of root.querySelectorAll('[data-proxy-test], [data-proxy-detect]')) b.disabled = false;
@@ -1606,12 +1618,7 @@
       if (r.kind === 'add-instance') return renderAddInstance(r.id);
       const sec = section(r.id);
       if (!sec) return '';
-      if (r.kind === 'general') return renderGeneral(sec);
-      if (r.kind === 'webhook') return renderWebhook(sec);
-      if (r.kind === 'network') return renderNetwork(sec);
-      if (r.kind === 'connection') return renderConnection(sec, r.id);
-      if (r.kind === 'schedule') return renderSchedule(sec, r.id);
-      return renderSection(sec, r.id);
+      return renderSection(sec, r.id, r.tab || 'cards');
     }
 
     let shownKey;
@@ -1637,10 +1644,18 @@
         scroller.scrollTop = top;
       }
       if (opts.onRender) opts.onRender();
-      if (route && route.kind === 'network') netStatus();
+
+      if (!route && rootTab === 'preferences') {
+        netStatus();
+        if (pendingScroll) {
+          const targetEl = root.querySelector(`[data-pref-section="${CSS.escape(pendingScroll)}"]`);
+          pendingScroll = null;
+          if (targetEl) requestAnimationFrame(() => targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+        }
+      }
     }
 
-    /* ---------- persistence & layout ---------- */
+    /* ---------- persistence & ordering ---------- */
 
     function fieldOf(key) {
       for (const s of sections) {
@@ -1651,7 +1666,7 @@
     }
 
     function flag(key, state, text) {
-      const el = root.querySelector(`.sx-row[data-key="${CSS.escape(key)}"] .sx-flag, .sx-sched-row[data-key="${CSS.escape(key)}"] .sx-flag`);
+      const el = root.querySelector(`[data-key="${CSS.escape(key)}"] .sx-flag`);
       if (!el) return;
       el.dataset.state = state;
       el.textContent = text || '';
@@ -1716,6 +1731,7 @@
       if (ok) {
         if (isScheduleField(f)) render();
         flag(key, 'saved', value === '' && f.default ? `Reset to ${f.default}` : 'Saved');
+        if (key === 'proxy_url') netStatus();
         if (value === '' && f.default) {
           const cur = root.querySelector(`[data-text="${CSS.escape(key)}"]`);
           if (cur) cur.placeholder = f.default;
@@ -1757,32 +1773,32 @@
       }
     }
 
-    function applyOrder(list) {
-      const ids = [...list.querySelectorAll(':scope > [data-sort-id]')].map((el) => el.dataset.sortId);
-      const pick = (arr) => ids.map((id) => arr.find((x) => x.id === id)).filter(Boolean)
-        .concat(arr.filter((x) => !ids.includes(x.id)));
-      const target = list.dataset.sort;
-      if (target === 'groups') {
-        // The list may skip sources that are not set up. They keep their
-        // stored slot; only the listed groups trade places among themselves.
-        const all = layoutGroups();
-        const listed = new Set(ids);
-        const moved = ids.map((id) => all.find((g) => g.id === id)).filter(Boolean);
-        overview.layout = all.map((g) => (listed.has(g.id) ? moved.shift() || g : g));
-      } else if (target.startsWith('items:')) {
-        const g = groupOf(target.slice(6));
-        if (g) g.items = pick(g.items);
-      }
+    async function moveGroup(id, dir) {
+      const all = layoutGroups();
+      const visible = all.filter((g) => section(g.id) && isSetUp(g));
+      const idx = visible.findIndex((g) => g.id === id);
+      const nextIdx = idx + dir;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= visible.length) return;
+      const reordered = visible.slice();
+      const [moved] = reordered.splice(idx, 1);
+      reordered.splice(nextIdx, 0, moved);
+      const listed = new Set(reordered.map((g) => g.id));
+      const queue = reordered.slice();
+      overview.layout = all.map((g) => (listed.has(g.id) ? queue.shift() || g : g));
+      if (await saveLayout()) render();
+      else await reloadSection();
     }
 
-    async function commitOrder(list, focusId) {
-      applyOrder(list);
-      if (await saveLayout()) {
-        render();
-        if (focusId) root.querySelector(`[data-sort-id="${CSS.escape(focusId)}"] [data-handle]`)?.focus();
-      } else {
-        await reloadSection();
-      }
+    async function moveItem(groupId, itemId, dir) {
+      const g = groupOf(groupId);
+      if (!g || !g.items) return;
+      const idx = g.items.findIndex((it) => it.id === itemId);
+      const nextIdx = idx + dir;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= g.items.length) return;
+      const [moved] = g.items.splice(idx, 1);
+      g.items.splice(nextIdx, 0, moved);
+      if (await saveLayout()) render();
+      else await reloadSection();
     }
 
     async function reloadSection() {
@@ -1796,7 +1812,7 @@
       const results = await Promise.all(names.map((n) =>
         api(`/api/refresh/${encodeURIComponent(n)}`, { method: 'POST' }).catch((err) => ({ error: err.message }))));
       const bad = results.find((r) => r && r.error);
-      toast(bad ? (bad.error === 'cooldown' ? 'Recently refreshed; try in a moment' : 'Still failing; see status details') : 'Refreshed');
+      toast(bad ? (bad.error === 'cooldown' ? 'Recently refreshed; try in a moment' : 'Still failing; check status') : 'Refreshed');
       if (opts.onSaved) opts.onSaved();
       await reloadSection();
     }
@@ -1806,46 +1822,6 @@
       if (!m.providers || !m.providers.length) return;
       await refreshProviders(m.providers);
     }
-
-    /* ---------- drag reordering ---------- */
-
-    let drag = null;
-    root.addEventListener('pointerdown', (e) => {
-      const h = e.target.closest('[data-handle]');
-      if (!h || e.button !== 0) return;
-      const row = h.closest('[data-sort-id]');
-      if (!row) return;
-      e.preventDefault();
-      h.setPointerCapture(e.pointerId);
-      drag = { row, list: row.parentElement, moved: false };
-      row.classList.add('dragging');
-    });
-    root.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const others = [...drag.list.querySelectorAll(':scope > [data-sort-id]')].filter((r) => r !== drag.row);
-      const before = others.find((r) => {
-        const b = r.getBoundingClientRect();
-        return e.clientY < b.top + b.height / 2;
-      });
-      if (before) {
-        if (drag.row.nextElementSibling !== before) {
-          drag.list.insertBefore(drag.row, before);
-          drag.moved = true;
-        }
-      } else if (drag.list.lastElementChild !== drag.row) {
-        drag.list.appendChild(drag.row);
-        drag.moved = true;
-      }
-    });
-    const endDrag = () => {
-      if (!drag) return;
-      const { row, list, moved } = drag;
-      drag = null;
-      row.classList.remove('dragging');
-      if (moved) commitOrder(list);
-    };
-    root.addEventListener('pointerup', endDrag);
-    root.addEventListener('pointercancel', endDrag);
 
     /* ---------- interactions ---------- */
 
@@ -1885,7 +1861,7 @@
     }
 
     root.addEventListener('click', async (e) => {
-      if (e.target.closest('[data-handle], .sx-switch')) return;
+      if (e.target.closest('.sx-switch')) return;
 
       const nav = e.target.closest('[data-nav]');
       if (nav && nav.getAttribute('aria-disabled') !== 'true') {
@@ -1902,6 +1878,42 @@
       if (t.getAttribute('aria-disabled') === 'true') return;
       const d = t.dataset;
 
+      if (d.rootTab) {
+        if (rootTab === d.rootTab) return;
+        rootTab = d.rootTab;
+        reorderAccounts = false;
+        editing = null;
+        confirmKey = null;
+        render();
+        return;
+      }
+      if (d.detailTab && route && route.kind === 'section') {
+        if (route.tab === d.detailTab) return;
+        route = { ...route, tab: d.detailTab };
+        reorderCards = false;
+        editing = null;
+        confirmKey = null;
+        render();
+        return;
+      }
+      if (d.toggleReorder === 'accounts') {
+        reorderAccounts = !reorderAccounts;
+        render();
+        return;
+      }
+      if (d.toggleReorder === 'cards') {
+        reorderCards = !reorderCards;
+        render();
+        return;
+      }
+      if (d.moveGroup) {
+        await moveGroup(d.moveGroup, Number(d.dir));
+        return;
+      }
+      if (d.moveItem) {
+        await moveItem(d.groupId, d.moveItem, Number(d.dir));
+        return;
+      }
       if (d.themeChoice) {
         const theme = d.themeChoice;
         const el = document.documentElement;
@@ -1917,6 +1929,23 @@
         if (await save(ICON_KEY, d.iconChoice)) {
           root.querySelectorAll('[data-icon-choice]').forEach((b) => b.setAttribute('aria-checked', String(b === t)));
           refreshMarks();
+        }
+        return;
+      }
+      if ('checkUpdate' in d) {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        render();
+        try {
+          const upd = await api('/api/update/check', { method: 'POST' });
+          appVersion = (upd && upd.current) || appVersion;
+          appUpdate = upd && upd.available ? String(upd.latest || '') : '';
+          toast(appUpdate ? `Release ${appUpdate} available` : 'Gauge is up to date');
+        } catch (err) {
+          toast(err.message);
+        } finally {
+          checkingUpdate = false;
+          render();
         }
         return;
       }
@@ -1939,6 +1968,7 @@
       }
       if (d.edit) {
         editing = d.edit;
+        confirmKey = null;
         render();
         root.querySelector(`[data-secret="${CSS.escape(d.edit)}"]`)?.focus();
         return;
@@ -1968,9 +1998,21 @@
         }
         return;
       }
-      if (d.clear) {
+      if (d.confirm) {
+        confirmKey = d.confirm;
+        editing = null;
+        render();
+        return;
+      }
+      if ('cancelConfirm' in d) {
+        confirmKey = null;
+        render();
+        return;
+      }
+      if (d.clearConfirmed) {
         t.disabled = true;
-        if (await save(d.clear, '')) {
+        if (await save(d.clearConfirmed, '')) {
+          confirmKey = null;
           toast('Removed');
           await reloadSection();
         } else {
@@ -1983,7 +2025,7 @@
         const detecting = 'proxyDetect' in d;
         t.textContent = detecting ? 'Detecting…' : 'Testing…';
         await runProxyCheck();
-        if (t.isConnected) t.textContent = detecting ? 'Detect local proxy' : 'Test request';
+        if (t.isConnected) t.textContent = detecting ? 'Detect local proxy' : 'Test route';
         return;
       }
       if (d.proxyUse) {
@@ -2002,16 +2044,6 @@
         createInstance(d.createInstance, t);
         return;
       }
-      if ('confirmRemove' in d) {
-        confirmRemove = true;
-        render();
-        return;
-      }
-      if ('cancelRemove' in d) {
-        confirmRemove = false;
-        render();
-        return;
-      }
       if ('doRemoveInstance' in d) {
         const inst = route && instanceOf(route.id);
         if (!inst) return;
@@ -2024,7 +2056,7 @@
           navStack = [];
           route = null;
           pendingDir = 'back';
-          confirmRemove = false;
+          confirmKey = null;
           render();
         } catch (err) {
           toast(err.message);
@@ -2037,6 +2069,7 @@
         try {
           await api(`/api/accounts/${d.signOut}`, { method: 'DELETE' });
           toast('Signed out');
+          confirmKey = null;
           await reloadSection();
           if (opts.onSaved) opts.onSaved();
         } catch (err) {
@@ -2055,7 +2088,7 @@
           navStack = [];
           route = null;
           pendingDir = 'back';
-          confirmRemove = false;
+          confirmKey = null;
           render();
         } catch (err) {
           toast(err.message);
@@ -2092,16 +2125,6 @@
 
     root.addEventListener('keydown', (e) => {
       const t = e.target;
-      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && t.matches('[data-handle]')) {
-        e.preventDefault();
-        const row = t.closest('[data-sort-id]');
-        const sib = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
-        if (!sib || !sib.dataset.sortId) return;
-        if (e.key === 'ArrowUp') row.parentElement.insertBefore(row, sib);
-        else row.parentElement.insertBefore(sib, row);
-        commitOrder(row.parentElement, row.dataset.sortId);
-        return;
-      }
       if ((e.key === 'Enter' || e.key === ' ') && t.matches('[data-nav], [data-oauth-slot]') && t.tagName !== 'BUTTON') {
         e.preventDefault();
         t.click();
@@ -2134,8 +2157,6 @@
     async function startOAuth(slotMode) {
       let path = '/api/oauth/start';
       let slot = 1;
-      // A sign-in started from Add is an addition; one started on an account's
-      // own page renews that account.
       const added = slotMode === 'next' || Boolean(route && route.kind === 'add');
       if (slotMode === 'next') {
         const used = new Set(accountsList().map((a) => a.slot));
@@ -2153,8 +2174,6 @@
         const res = await api(path);
         await openConsent(res.url);
         toast('Finish sign-in in your browser');
-        // The callback decides the slot (an account Gauge already shows keeps
-        // its own) and says what it did; report that, not a guess.
         oauthInFlight += 1;
         let ticks = 0;
         let finished = false;
@@ -2178,10 +2197,6 @@
               return;
             }
             toast((st.message || 'Google account connected').replace(/ You can close this tab.*$/, ''));
-            // Adding lands on Home: the new account's cards are there, and this
-            // page has nothing left to show. Renewing an existing sign-in stays
-            // where it is, so the row that was just fixed is not jumped away
-            // from.
             if (added && opts.onAdded) {
               if (opts.onSaved) opts.onSaved();
               opts.onAdded();
@@ -2199,8 +2214,6 @@
       }
     }
 
-    // The consent screen opens in the system browser; Google then redirects
-    // to the shell's loopback listener.
     async function openConsent(url) {
       const runtime = await import('/wails/runtime.js');
       await runtime.Browser.OpenURL(url);
