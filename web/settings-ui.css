@@ -440,6 +440,19 @@ body.settings-open .sync-dot {
 .sx-pill.is-err { color: var(--sx-err); background: var(--sx-err-bg); }
 .sx-pill.is-ink { color: var(--sx-ink); background: var(--sx-surface-muted); }
 
+/* Quiet status dot for healthy/live cards (avoids repeating "Live" text) */
+.sx-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--sx-off);
+}
+.sx-status-dot.is-ok {
+  background: var(--sx-ok);
+  box-shadow: 0 0 0 2.5px var(--sx-ok-bg);
+}
+
 /* Micro source/plan tag */
 .sx-tag {
   display: inline-flex;

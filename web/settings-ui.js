@@ -592,7 +592,7 @@
       }
       const st = stateForProviders(provs);
       if (!st) return { cls: '', label: 'Ready' };
-      if (st.status === 'ok') return { cls: 'is-ok', label: 'Live' };
+      if (st.status === 'ok') return { cls: 'is-ok', label: 'Live', dotOnly: true };
       if (st.status === 'warning') return { cls: 'is-warn', label: 'Low' };
       if (st.status === 'running') return { cls: 'is-ink', label: 'Syncing' };
       return { cls: '', label: STATE_TEXT[st.status] || 'Ready' };
@@ -725,11 +725,28 @@
           <p class="sx-tip">Order here controls how subscriptions stack in the Overview popover.</p>`;
       }
 
+      const wideFlags = groups.map((g) => {
+        const acc = isOAuthSlot(g.id) ? resolveGoogleAccount(g.id) : null;
+        const email = g.email || (acc && acc.email) || '';
+        return isGoogleGroup(g.id) || Boolean(email);
+      });
+      let compactRun = 0;
+      for (let i = 0; i < wideFlags.length; i += 1) {
+        if (wideFlags[i]) {
+          if (compactRun % 2 === 1) wideFlags[i - 1] = true;
+          compactRun = 0;
+        } else {
+          compactRun += 1;
+        }
+      }
+      if (compactRun % 2 === 1) wideFlags[wideFlags.length - 1] = true;
+
       const cards = groups.map((g, idx) => {
         const sec = section(g.id) || {};
         const provs = providersForPage(sec, g.id);
         const isGoogle = isGoogleGroup(g.id);
         const acc = isOAuthSlot(g.id) ? resolveGoogleAccount(g.id) : null;
+        const email = g.email || (acc && acc.email) || '';
         const title = instanceOf(g.id) && !isGoogle ? sec.title : g.title;
         const issue = issueText(provs);
         const pill = statusPillFor(g, provs, issue);
@@ -743,19 +760,20 @@
         } else if (issue) {
           subText = issue.text;
           subCls = issue.status === 'warning' ? ' is-warn' : (issue.status === 'unconfigured' ? '' : ' is-err');
-        } else if (g.id === SESSION_GROUP && g.email) {
-          subText = g.email;
-        } else if (g.email && idx === 0 && groups.length !== 2) {
-          subText = `${g.email} · ${metric}`;
+        } else if (g.id === SESSION_GROUP && email) {
+          subText = email;
+        } else if (email) {
+          subText = metric ? `${email} · ${metric}` : email;
         }
 
-        const isWide = groups.length === 1
-          || (groups.length >= 3 && idx === 0)
-          || (groups.length >= 4 && idx === groups.length - 1 && (groups.length - 1) % 2 === 1);
+        const isWide = wideFlags[idx];
+        const statusEl = pill.dotOnly
+          ? `<span class="sx-status-dot ${pill.cls}" title="${esc(pill.label)}" aria-label="${esc(pill.label)}"></span>`
+          : `<span class="sx-pill ${pill.cls}">${esc(pill.label)}</span>`;
 
         const tipParts = [
           title,
-          g.email || g.account_name || '',
+          email || g.account_name || '',
           [code.text, pill.label].filter(Boolean).join(' · '),
           issue ? issue.text : metric,
         ].filter(Boolean);
@@ -767,7 +785,7 @@
                 ${groupBadge(g)}
                 ${renderSourceChip(code)}
               </div>
-              <span class="sx-pill ${pill.cls}">${esc(pill.label)}</span>
+              ${statusEl}
             </div>
             <div class="sx-acc-body">
               <div class="sx-acc-title-row">
