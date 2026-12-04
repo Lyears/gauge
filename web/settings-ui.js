@@ -71,12 +71,12 @@
       desc: 'Antigravity, Flow & Colab',
     },
     commandcode: {
-      code: 'CLI',
+      code: '',
       icon: GaugeIcons.svg('commandcode', 16),
       desc: '5-hour & weekly plan windows',
     },
     opendesign: {
-      code: 'API',
+      code: '',
       icon: GaugeIcons.svg('opendesign', 16),
       desc: 'Design Plan & USD balance',
     },
@@ -449,11 +449,27 @@
       return `<span class="sx-badge${large ? ' sx-badge-lg' : ''}">${meta.icon}</span>`;
     }
 
+    function planKind(tier) {
+      if (!tier) return '';
+      if (/ultra/i.test(tier)) return 'ultra';
+      if (/pro/i.test(tier)) return 'pro';
+      return 'free';
+    }
+
+    function planBadge(text) {
+      if (!text) return '';
+      const kind = planKind(text);
+      return `<span class="sx-plan is-${kind}">${esc(text)}</span>`;
+    }
+
     function groupBadge(g, large = false) {
       const avatar = g.id === SESSION_GROUP ? 'web' : g.slot;
       if (!isGoogleGroup(g.id) || !g.picture || !avatar) return sourceBadge(g.id, large);
+      const acc = isOAuthSlot(g.id) ? resolveGoogleAccount(g.id) : null;
+      const tier = isOAuthSlot(g.id) ? (g.detail || (acc && acc.tier) || '') : '';
+      const kind = planKind(tier);
       return `
-        <span class="sx-badge sx-badge-photo${large ? ' sx-badge-lg' : ''}">
+        <span class="sx-badge sx-badge-photo${large ? ' sx-badge-lg' : ''}"${kind ? ` data-tier="${kind}"` : ''}>
           ${SOURCE_META.google.icon}
           <img data-avatar src="/api/avatar/${avatar}?for=${encodeURIComponent(g.email || '')}" alt="" />
         </span>`;
@@ -461,8 +477,9 @@
 
     function googleAvatar(acc, avatar) {
       const initial = accountInitial(acc);
+      const kind = planKind(acc && acc.tier);
       return `
-        <span class="sx-avatar">
+        <span class="sx-avatar"${kind ? ` data-tier="${kind}"` : ''}>
           <span class="sx-avatar-init">${esc(initial)}</span>
           <img data-avatar src="/api/avatar/${avatar || acc.slot}?for=${encodeURIComponent(acc.email || '')}" alt="" />
         </span>`;
@@ -548,14 +565,21 @@
     }
 
     function sourceCodeFor(g) {
-      if (g.id === SESSION_GROUP) return 'CHROME';
+      if (g.id === SESSION_GROUP) return { text: 'CHROME', isPlan: false };
       if (isOAuthSlot(g.id)) {
         const acc = resolveGoogleAccount(g.id);
-        if (g.detail || (acc && acc.tier)) return String(g.detail || acc.tier).toUpperCase();
-        return g.id === 'google' ? 'IDE' : 'OAUTH';
+        const tier = g.detail || (acc && acc.tier) || '';
+        if (tier) return { text: String(tier), isPlan: true };
+        return { text: g.id === 'google' ? 'IDE' : 'OAUTH', isPlan: false };
       }
       const base = baseId(g.id);
-      return (SOURCE_META[base] && SOURCE_META[base].code) || base.toUpperCase();
+      if (SOURCE_META[base]) return { text: SOURCE_META[base].code || '', isPlan: false };
+      return { text: base.toUpperCase(), isPlan: false };
+    }
+
+    function renderSourceChip(code) {
+      if (!code || !code.text) return '';
+      return code.isPlan ? planBadge(code.text) : tag(code.text);
     }
 
     function statusPillFor(g, provs, issue) {
@@ -678,12 +702,13 @@
           const sec = section(g.id) || {};
           const title = instanceOf(g.id) && !isGoogleGroup(g.id) ? sec.title : g.title;
           const code = sourceCodeFor(g);
+          const sub = g.email || g.account_name || code.text;
           return `
             <div class="sx-row${g.hidden ? ' is-hidden' : ''}">
               ${groupBadge(g)}
               <span class="sx-label">
                 <b>${esc(title)}</b>
-                <span class="sx-help">${esc(g.email || g.account_name || code)}</span>
+                ${sub ? `<span class="sx-help">${esc(sub)}</span>` : ''}
               </span>
               <span class="sx-order-btns">
                 <button class="sx-order-btn" type="button" data-move-group="${esc(g.id)}" data-dir="-1" title="Move up" aria-label="Move ${esc(title)} up"${idx === 0 ? ' disabled' : ''}>↑</button>
@@ -731,7 +756,7 @@
         const tipParts = [
           title,
           g.email || g.account_name || '',
-          `${code} · ${pill.label}`,
+          [code.text, pill.label].filter(Boolean).join(' · '),
           issue ? issue.text : metric,
         ].filter(Boolean);
 
@@ -740,7 +765,7 @@
             <div class="sx-acc-top">
               <div class="sx-acc-id">
                 ${groupBadge(g)}
-                ${tag(code)}
+                ${renderSourceChip(code)}
               </div>
               <span class="sx-pill ${pill.cls}">${esc(pill.label)}</span>
             </div>
@@ -926,7 +951,7 @@
               <div class="sx-hero-meta">
                 <div class="sx-hero-name-row">
                   <b>${esc(acc.name || acc.email || 'Google Account')}</b>
-                  ${tag(acc.tier || (acc.slot === 1 ? 'IDE' : 'OAUTH'))}
+                  ${acc.tier ? planBadge(acc.tier) : tag(acc.slot === 1 ? 'IDE' : 'OAUTH')}
                 </div>
                 ${acc.email ? `<span class="sx-hero-sub">${esc(acc.email)}</span>` : ''}
               </div>

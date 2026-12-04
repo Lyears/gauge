@@ -459,6 +459,29 @@ body.settings-open .sync-dot {
   flex: none;
 }
 
+/* Plan badge — harmonized with Overview's .src-account .plan */
+.sx-plan {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7.5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  color: #fff;
+  background: linear-gradient(100deg, #4285f4, #9b72cb 55%, #d96570);
+  white-space: nowrap;
+  flex: none;
+}
+.sx-plan.is-pro {
+  background: linear-gradient(100deg, #1a73e8, #34a853);
+}
+.sx-plan.is-free {
+  background: var(--sx-surface-muted);
+  color: var(--sx-ink-2);
+}
+
 /* Minimal icon badge & avatar */
 .sx-badge {
   position: relative;
@@ -511,6 +534,41 @@ body.settings-open .sync-dot {
   object-fit: cover;
 }
 .sx-avatar.has-photo .sx-avatar-init { display: none; }
+
+.sx-badge-photo[data-tier="ultra"],
+.sx-badge-photo[data-tier="pro"],
+.sx-avatar[data-tier="ultra"],
+.sx-avatar[data-tier="pro"] {
+  border-radius: 50%;
+  border: 0;
+  padding: 2px;
+}
+.sx-badge-photo[data-tier="ultra"],
+.sx-avatar[data-tier="ultra"] {
+  background: conic-gradient(from 140deg, #4285f4, #9b72cb, #d96570, #f2a600, #4285f4);
+}
+.sx-badge-photo[data-tier="pro"],
+.sx-avatar[data-tier="pro"] {
+  background: conic-gradient(from 140deg, #4285f4, #34a853, #4285f4);
+}
+.sx-badge-photo[data-tier="ultra"] img,
+.sx-badge-photo[data-tier="pro"] img,
+.sx-avatar[data-tier="ultra"] img,
+.sx-avatar[data-tier="pro"] img {
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  border-radius: 50%;
+}
+.sx-avatar[data-tier="ultra"] .sx-avatar-init,
+.sx-avatar[data-tier="pro"] .sx-avatar-init {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--sx-surface-muted);
+}
 
 /* ---------- generic Bento surface card ---------- */
 
