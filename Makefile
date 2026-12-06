@@ -26,7 +26,7 @@ APKDMG    := $(DIST)/Gauge-$(SEMVER)-macos-$(ARCH_TAG).dmg
 .PHONY: test build icons app app-universal run-app dmg dist clean version-check
 
 test:
-	swift test -Xswiftc -warnings-as-errors
+	swift test --scratch-path .build/test -Xswiftc -warnings-as-errors
 
 build:
 	swift build $(SWIFT_RELEASE_FLAGS)
@@ -39,8 +39,8 @@ icons:
 
 app: $(APPICON)
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	swift build $(SWIFT_RELEASE_FLAGS) --arch $(ARCHS)
-	@BIN_DIR="$$(swift build $(SWIFT_RELEASE_FLAGS) --arch $(ARCHS) --show-bin-path)"; \
+	swift build --scratch-path .build/release-$(ARCHS) $(SWIFT_RELEASE_FLAGS) --arch $(ARCHS)
+	@BIN_DIR="$$(swift build --scratch-path .build/release-$(ARCHS) $(SWIFT_RELEASE_FLAGS) --arch $(ARCHS) --show-bin-path)"; \
 	cp "$$BIN_DIR/Gauge" "$(APP)/Contents/MacOS/Gauge"
 	@strip -x "$(APP)/Contents/MacOS/Gauge"
 	@cp packaging/Info.plist "$(APP)/Contents/Info.plist"
@@ -54,10 +54,10 @@ app: $(APPICON)
 
 app-universal: $(APPICON)
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	swift build $(SWIFT_RELEASE_FLAGS) --arch arm64
-	swift build $(SWIFT_RELEASE_FLAGS) --arch x86_64
-	@ARM_DIR="$$(swift build $(SWIFT_RELEASE_FLAGS) --arch arm64 --show-bin-path)"; \
-	X86_DIR="$$(swift build $(SWIFT_RELEASE_FLAGS) --arch x86_64 --show-bin-path)"; \
+	swift build --scratch-path .build/release-arm64 $(SWIFT_RELEASE_FLAGS) --arch arm64
+	swift build --scratch-path .build/release-x86_64 $(SWIFT_RELEASE_FLAGS) --arch x86_64
+	@ARM_DIR="$$(swift build --scratch-path .build/release-arm64 $(SWIFT_RELEASE_FLAGS) --arch arm64 --show-bin-path)"; \
+	X86_DIR="$$(swift build --scratch-path .build/release-x86_64 $(SWIFT_RELEASE_FLAGS) --arch x86_64 --show-bin-path)"; \
 	lipo -create -output "$(APP)/Contents/MacOS/Gauge" "$$ARM_DIR/Gauge" "$$X86_DIR/Gauge"
 	@strip -x "$(APP)/Contents/MacOS/Gauge"
 	@cp packaging/Info.plist "$(APP)/Contents/Info.plist"
@@ -67,7 +67,7 @@ app-universal: $(APPICON)
 	@cp $(APPICON) "$(APP)/Contents/Resources/AppIcon.icns"
 	@codesign --force --deep --sign "$(SIGN_IDENTITY)" "$(APP)"
 	@echo "signed $(APP) with $(if $(filter -,$(SIGN_IDENTITY)),ad-hoc,$(SIGN_IDENTITY))"
-	@echo "built universal $(APP) $(SEMVER) ($(BUILDNUM)) ($$(du -sh "$(APP)/Contents/MacOS/Gauge" | cut -f1))"
+	@echo "built universal $(APP) $(SEMVER) ($(BUILDNUM)) $$(lipo -archs "$(APP)/Contents/MacOS/Gauge") ($$(du -sh "$(APP)/Contents/MacOS/Gauge" | cut -f1))"
 
 run-app: app
 	open "$(APP)"

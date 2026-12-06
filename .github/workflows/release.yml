@@ -3,6 +3,17 @@ name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.10.0; leave empty to use Info.plist version)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Verify build, packaging, and checksums without publishing a GitHub Release'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -15,78 +26,119 @@ jobs:
   check:
     name: version consistency
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      should_publish: ${{ steps.resolve.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: tag and Info.plist must agree
-        run: make version-check
+      - name: resolve release version
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            PLIST_VER=$(sed -nE 's/.*<key>CFBundleShortVersionString<\/key><string>([^<]+)<\/string>.*/\1/p' packaging/Info.plist | head -n 1)
+            TAG="${{ inputs.tag }}"
+            if [ -z "$TAG" ]; then
+              TAG="v${PLIST_VER}"
+            fi
+            SHOULD_PUBLISH=$([ "${{ inputs.dry_run }}" = "true" ] && echo "false" || echo "true")
+          else
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD_PUBLISH="true"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${SHOULD_PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=${TAG}, version=${VERSION}, should_publish=${SHOULD_PUBLISH}"
+      - name: verify tag matches Info.plist
+        run: make version-check VERSION="${{ steps.resolve.outputs.tag }}"
 
   app:
-    name: macos app bundle
+    name: build universal macOS app
     needs: check
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: toolchain info
+        run: |
+          sw_vers
+          swift --version
       - name: run tests
         run: make test
       - name: build universal dist
-        run: UNIVERSAL=1 make dist
-      - name: check the bundle
+        run: UNIVERSAL=1 make dist VERSION="${{ needs.check.outputs.tag }}"
+      - name: verify universal bundle, zip, and dmg
         run: |
-          lipo -archs build/bin/Gauge.app/Contents/MacOS/Gauge | grep -q arm64
-          lipo -archs build/bin/Gauge.app/Contents/MacOS/Gauge | grep -q x86_64
-          codesign --verify --deep --strict build/bin/Gauge.app
-          hdiutil attach -nobrowse -readonly build/dist/Gauge-*-macos-universal.dmg
-          ls /Volumes/Gauge*/Gauge.app/Contents/MacOS/Gauge
-          test -L /Volumes/Gauge*/Applications
-          hdiutil detach -quiet /Volumes/Gauge*
+          VER="${{ needs.check.outputs.version }}"
+          BIN="build/bin/Gauge.app/Contents/MacOS/Gauge"
+          lipo -archs "$BIN"
+          lipo -archs "$BIN" | grep -q arm64
+          lipo -archs "$BIN" | grep -q x86_64
+          codesign --verify --deep --strict --verbose=2 build/bin/Gauge.app
+          unzip -l "build/dist/Gauge-${VER}-macos-universal.zip" | grep -q "Gauge.app/Contents/MacOS/Gauge"
+          hdiutil attach -nobrowse -readonly "build/dist/Gauge-${VER}-macos-universal.dmg"
+          ls -lh "/Volumes/Gauge ${VER}/Gauge.app/Contents/MacOS/Gauge"
+          test -L "/Volumes/Gauge ${VER}/Applications"
+          hdiutil detach -quiet "/Volumes/Gauge ${VER}"
+          ls -lh build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-app
+          name: macos-release-dist
           path: build/dist/Gauge-*-macos-universal.*
           if-no-files-found: error
 
   publish:
-    name: publish ${{ github.ref_name }}
-    needs: [app]
+    name: package & publish ${{ needs.check.outputs.tag }}
+    needs: [check, app]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          name: macos-release-dist
           path: dist
-          merge-multiple: true
-      - name: generate signed update manifest
-        if: ${{ env.UPDATE_SIGNING_KEY != '' }}
+      - name: generate signed update manifest (if UPDATE_SIGNING_KEY set)
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          python3 scripts/generate-update-manifest.py \
-            --app gauge \
-            --repo "${{ github.repository }}" \
-            --tag "${GITHUB_REF_NAME}" \
-            --version "${version}" \
-            --bundle-id com.abcdlsj.gauge \
-            --bundle-name Gauge.app \
-            --min-os 13.0 \
-            --out-dir dist \
-            --asset "darwin-universal=dist/Gauge-${version}-macos-universal.zip"
-      - name: checksums
+          if [ -n "${UPDATE_SIGNING_KEY:-}" ]; then
+            python3 scripts/generate-update-manifest.py \
+              --app gauge \
+              --repo "${{ github.repository }}" \
+              --tag "${{ needs.check.outputs.tag }}" \
+              --version "${{ needs.check.outputs.version }}" \
+              --bundle-id com.abcdlsj.gauge \
+              --bundle-name Gauge.app \
+              --min-os 13.0 \
+              --out-dir dist \
+              --asset "darwin-universal=dist/Gauge-${{ needs.check.outputs.version }}-macos-universal.zip"
+          else
+            echo "UPDATE_SIGNING_KEY not configured; skipping latest.json signing."
+          fi
+      - name: generate SHA256SUMS.txt
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - name: create release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ needs.check.outputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+      - name: create or update GitHub Release
+        if: needs.check.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          TAG="${{ needs.check.outputs.tag }}"
+          VER="${{ needs.check.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* \
-              --title "Gauge $version" \
+            gh release create "$TAG" dist/* \
+              --title "Gauge ${VER}" \
               --generate-notes \
               --verify-tag
           fi
