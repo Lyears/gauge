@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: tag, Info.plist and wails.json must agree
+      - name: tag and Info.plist must agree
         run: make version-check
 
   app:
@@ -30,11 +30,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: make dist
+      - name: run tests
+        run: make test
+      - name: build universal dist
+        run: UNIVERSAL=1 make dist
       - name: check the bundle
         run: |
           lipo -archs build/bin/Gauge.app/Contents/MacOS/Gauge | grep -q arm64
@@ -61,6 +60,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: generate signed update manifest
+        if: ${{ env.UPDATE_SIGNING_KEY != '' }}
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |

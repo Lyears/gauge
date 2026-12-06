@@ -10,49 +10,19 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    env:
-      CGO_ENABLED: "0"
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: gofmt
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "these files need gofmt:"
-            echo "$unformatted"
-            exit 1
-          fi
-      # The desktop shell needs cgo plus GTK/WebKit on Linux, which the ubuntu
-      # image has no headers for. The purego tag types-checks it everywhere;
-      # the app job below is what actually builds the Wails binary with cgo.
-      - run: go vet -tags purego ./...
-      - run: go test -tags purego ./...
-
-  # The desktop app is macOS-only (menu bar popover, template icons, Chrome
-  # cookie decryption through the macOS keychain).
-  app:
-    name: macos app bundle
+  test-and-bundle:
+    name: macos test & universal bundle
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: make dist
+      - name: swift version
+        run: swift --version
+      - name: run tests
+        run: make test
+      - name: build universal dist
+        run: UNIVERSAL=1 make dist
       - name: check the bundle
         run: |
           lipo -archs build/bin/Gauge.app/Contents/MacOS/Gauge | grep -q arm64
