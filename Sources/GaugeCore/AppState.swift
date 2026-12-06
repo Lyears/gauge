@@ -1,0 +1,266 @@
+import Combine
+import Foundation
+
+/// Single MainActor source of truth bridging GaugeCore actors to SwiftUI views (macOS 13+ ObservableObject).
+@MainActor
+public final class AppState: ObservableObject {
+    private static let themeDefaultsKey = "gauge.app.theme"
+
+    @Published public private(set) var overview = OverviewSnapshot()
+    @Published public private(set) var settingsSections: [SettingSectionState] = []
+    @Published public private(set) var updateStatus = UpdateStatus()
+    @Published public private(set) var proxyConfig = ProxyConfig()
+    @Published public private(set) var proxyTestReport: ProxyTestReport?
+    @Published public private(set) var oauthState: OAuthFlowState = .idle
+    @Published public private(set) var isTestingProxy = false
+    @Published public private(set) var isRefreshingAll = false
+    @Published public private(set) var theme: AppTheme
+    @Published public private(set) var iconChoice: AppIconChoice = .gauge
+    @Published public private(set) var errorMessage: String?
+    @Published public var isPopoverVisible = false
+
+    public var onIconChange: ((AppIconChoice) -> Void)?
+    public var onOpenURL: ((URL) -> Void)?
+
+    public let store: any QuotaStore
+    public let deps: ProviderDeps
+    public let engine: QuotaEngine
+    public let oauth: OAuthBroker
+    public let updater: UpdateManager?
+
+    private var avatarMemoryCache: [String: Data] = [:]
+    private var avatarLoadingKeys: Set<String> = []
+    private var avatarFailedAt: [String: Date] = [:]
+    private var started = false
+
+    public init(store: any QuotaStore, deps: ProviderDeps, engine: QuotaEngine, oauth: OAuthBroker, updater: UpdateManager? = nil) {
+        self.store = store
+        self.deps = deps
+        self.engine = engine
+        self.oauth = oauth
+        self.updater = updater
+        self.theme = UserDefaults.standard.string(forKey: Self.themeDefaultsKey).flatMap(AppTheme.init) ?? .system
+    }
+
+    // MARK: - Lifecycle
+
+    public func start() async {
+        guard !started else { return }
+        started = true
+        await deps.loadCachedAccounts()
+        await reloadDerivedState()
+        await engine.setOnChange { [weak self] snapshot in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let prevPictures = Dictionary(self.overview.accounts.map { (String($0.slot), $0.picture) }, uniquingKeysWith: { _, latest in latest })
+                self.overview = snapshot
+                for acc in snapshot.accounts {
+                    let key = String(acc.slot)
+                    if prevPictures[key] != acc.picture {
+                        self.avatarFailedAt.removeValue(forKey: key)
+                        self.avatarMemoryCache.removeValue(forKey: key)
+                    }
+                    if let data = acc.avatarData {
+                        self.avatarMemoryCache[key] = data
+                        self.avatarFailedAt.removeValue(forKey: key)
+                    }
+                }
+            }
+        }
+        await oauth.setOnStateChange { [weak self] state in
+            Task { @MainActor [weak self] in self?.oauthState = state }
+        }
+        if let updater {
+            updateStatus = await updater.currentStatus()
+            await updater.setOnStatusChange { [weak self] st in
+                Task { @MainActor [weak self] in self?.updateStatus = st }
+            }
+            await updater.start()
+        }
+        await engine.start()
+    }
+
+    nonisolated public func shutdown() async {
+        await engine.stop()
+        await oauth.cancel()
+        await updater?.stop()
+        await store.close()
+    }
+
+    // MARK: - Refresh, Settings & Layout Intents
+
+    public func refreshAll() async {
+        guard !isRefreshingAll else { return }
+        isRefreshingAll = true
+        defer { isRefreshingAll = false }
+        _ = await engine.refreshAll(manual: true)
+    }
+
+    public func setPopoverVisible(_ visible: Bool) {
+        isPopoverVisible = visible
+        if visible { Task { await engine.refreshStale() } }
+    }
+
+    public func saveSetting(key: String, value: String) async throws {
+        guard let spec = SettingsCatalog.fieldSpec(for: key) else { return }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        try SettingsCatalog.validate(field: spec, value: trimmed)
+        try await store.set(key, value: trimmed)
+        await afterSettingsChange(changedKeys: [key])
+    }
+
+    public func deleteSetting(key: String) async throws {
+        guard SettingsCatalog.fieldSpec(for: key) != nil else { throw SettingValidationError(key: key, message: "unknown setting") }
+        try await store.delete(key)
+        await afterSettingsChange(changedKeys: [key])
+    }
+
+    private func afterSettingsChange(changedKeys: [String]) async {
+        await engine.resetCooldown()
+        for (cookieKey, prefix) in [("colab_cookie", "colab"), ("flow_cookie", "flow")] where changedKeys.contains(cookieKey) {
+            try? await store.delete("\(prefix)_auth_state")
+            try? await store.delete("\(prefix)_cookie_fp")
+        }
+        if changedKeys.contains(ProxyResolver.proxySettingKey) { await deps.proxy.invalidate() }
+        if changedKeys.contains(AppIconChoice.settingKey) {
+            iconChoice = AppIconChoice.normalized((try? await store.get(AppIconChoice.settingKey)) ?? nil)
+            onIconChange?(iconChoice)
+        }
+        await reloadDerivedState()
+        await engine.emitOverview()
+        let (targets, all) = SettingsCatalog.providersToRefresh(changedKeys: changedKeys)
+        if all { await engine.trigger() }
+        else if !targets.isEmpty { await engine.trigger(targets) }
+    }
+
+    public func updateDisplayLayout(_ layout: StoredLayout) async throws {
+        try await store.set(LayoutBuilder.layoutKey, value: try JSONCoding.encodeString(layout.validated()))
+        await engine.emitOverview()
+    }
+
+    // MARK: - Multi-Instance, Account & OAuth Management
+
+    @discardableResult
+    public func createInstance(provider: String, name: String) async throws -> Int {
+        let slot = try await InstanceRegistry.createInstanceSlot(provider: provider, name: name, store: store)
+        await reloadDerivedState()
+        await engine.emitOverview()
+        return slot
+    }
+
+    public func deleteInstance(provider: String, slot: Int) async throws {
+        try await InstanceRegistry.deleteInstanceSlot(provider: provider, slot: slot, store: store)
+        await reloadDerivedState()
+        await engine.refreshNow(provider)
+    }
+
+    public func deleteGoogleAccount(slot: Int) async throws {
+        guard (1...AntigravityConstants.maxAccounts).contains(slot) else { throw ProviderError.invalidResponse("invalid slot") }
+        try await store.delete(AntigravityConstants.refreshKey(slot: slot))
+        try? await store.delete(AntigravityConstants.accountKey(slot: slot))
+        await deps.flushTokens()
+        avatarMemoryCache.removeValue(forKey: String(slot))
+        avatarFailedAt.removeValue(forKey: String(slot))
+        await engine.resetCooldown()
+        await engine.refreshNow("antigravity")
+    }
+
+    public func startGoogleOAuth(slot: Int = 1) async {
+        do { onOpenURL?(try await oauth.start(slot: slot).url) }
+        catch {
+            oauthState = .failed(message: error.localizedDescription)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Proxy Probe, Appearance, Updater & Avatars
+
+    public func testProxy(override rawOverride: String? = nil) async {
+        guard !isTestingProxy else { return }
+        isTestingProxy = true
+        defer { isTestingProxy = false }
+
+        let targetConfig: ProxyConfig
+        if let rawOverride {
+            let trimmed = rawOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            do { try ProxyResolver.validate(trimmed) }
+            catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+            targetConfig = ProxyResolver.resolve(setting: trimmed)
+        } else {
+            targetConfig = await deps.proxy.config()
+        }
+
+        async let candidatesTask = ProxyResolver.detectLocalProxies(probeTimeout: 3)
+        var report = ProxyTestReport(config: targetConfig)
+        do {
+            let rtt = try await ProxyResolver.probe(config: targetConfig, timeout: 5)
+            report.ok = true
+            report.latencyMS = Int64((rtt * 1000).rounded())
+        } catch { report.error = error.localizedDescription }
+        report.candidates = await candidatesTask
+        proxyConfig = await deps.proxy.config()
+        proxyTestReport = report
+    }
+
+    public func setTheme(_ newTheme: AppTheme) {
+        theme = newTheme
+        UserDefaults.standard.set(newTheme.rawValue, forKey: Self.themeDefaultsKey)
+    }
+
+    public func setIconChoice(_ choice: AppIconChoice) async {
+        do { try await saveSetting(key: AppIconChoice.settingKey, value: choice.rawValue) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    public func checkForUpdates() async { if let updater { updateStatus = await updater.check(manual: true) } }
+    public func applyUpdate() async { await runUpdater { try await $0.apply() } }
+    public func commitUpdateRestart(appState: [String: JSONValue] = [:]) async { await runUpdater { try await $0.commitRestart(appState: appState) } }
+
+    private func runUpdater(_ action: (UpdateManager) async throws -> Void) async {
+        guard let updater else { return }
+        do {
+            try await action(updater)
+            updateStatus = await updater.currentStatus()
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    public func consumeStartupHandoff() async -> HandoffPayload? { await updater?.takeStartupHandoff() }
+
+    public func avatarImageData(slotKey: String) -> Data? {
+        guard !slotKey.isEmpty else { return nil }
+        if let cached = avatarMemoryCache[slotKey] { return cached }
+        if let failedAt = avatarFailedAt[slotKey], Date().timeIntervalSince(failedAt) < 60 { return nil }
+        if avatarLoadingKeys.insert(slotKey).inserted {
+            Task { [weak self] in
+                guard let self else { return }
+                let data = await self.deps.avatarData(forSlotKey: slotKey)
+                self.avatarLoadingKeys.remove(slotKey)
+                if let data {
+                    self.avatarFailedAt.removeValue(forKey: slotKey)
+                    self.avatarMemoryCache[slotKey] = data
+                    self.objectWillChange.send()
+                } else {
+                    self.avatarFailedAt[slotKey] = Date()
+                }
+            }
+        }
+        return nil
+    }
+
+    public func clearError() { errorMessage = nil }
+
+    private func reloadDerivedState() async {
+        let snapshot = await store.allSettingsSnapshot()
+        settingsSections = SettingsCatalog.buildSections(storeSnapshot: snapshot)
+        proxyConfig = await deps.proxy.config()
+        let icon = AppIconChoice.normalized(snapshot[AppIconChoice.settingKey])
+        if icon != iconChoice {
+            iconChoice = icon
+            onIconChange?(icon)
+        }
+    }
+}

@@ -1,0 +1,255 @@
+import Foundation
+import GaugeCore
+import SwiftUI
+
+struct PreferencesSectionView: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject var router: PopoverRouter
+    @Environment(\.gaugePalette) private var p
+
+    @ViewState private var proxyDraft = ""
+    @ViewState private var proxyFlag = ""
+    @ViewState private var proxyFlagOK = true
+    @ViewState private var editingWebhook = false
+    @ViewState private var webhookDraft = ""
+    @ViewState private var confirmClearWebhook = false
+    @ViewState private var showPayload = false
+    @ViewState private var checkingUpdate = false
+    @ViewState private var proxyDetectActive = false
+
+    private var generalFields: [SettingFieldState] { appState.settingsSections.first(where: { $0.id == "general" })?.fields ?? [] }
+    private var webhookField: SettingFieldState? { generalFields.first(where: { $0.spec.key == "webhook_url" }) }
+    private var proxyField: SettingFieldState? { generalFields.first(where: { $0.spec.key == ProxyResolver.proxySettingKey }) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            appearanceCard
+            menuBarIconCard
+            networkCard.id("network")
+            webhookCard.id("webhook")
+            aboutCard
+        }
+        .onAppear {
+            proxyDraft = (proxyField?.configured == true) ? (proxyField?.value ?? "") : ""
+            router.onCancelEditing = {
+                editingWebhook = false
+                router.isEditingInput = false
+            }
+        }
+        .onChange(of: proxyField?.value) { newVal in
+            let target = (proxyField?.configured == true) ? (newVal ?? "") : ""
+            if target != proxyDraft { proxyDraft = target }
+        }
+        .onDisappear { saveProxy(proxyDraft); editingWebhook = false; router.isEditingInput = false }
+    }
+
+    private func cardHead<T: View>(_ title: String, @ViewBuilder trailing: () -> T) -> some View {
+        HStack {
+            Text(title).font(GaugeFont.sans(12.5, weight: .semibold)).foregroundColor(p.text)
+            Spacer()
+            trailing()
+        }
+    }
+    private func choiceTile<Preview: View>(selected: Bool, title: String, sub: String, padX: CGFloat = 9, action: @escaping () -> Void, @ViewBuilder preview: () -> Preview) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                preview()
+                Text(title).font(GaugeFont.sans(12, weight: .semibold)).foregroundColor(p.text)
+                Text(sub).font(GaugeFont.sans(10.5)).foregroundColor(p.faint).lineLimit(1)
+            }.padding(.horizontal, padX).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
+                .bentoSurface(selected ? p.surface : p.surfaceSub, border: selected ? p.text : p.line, radius: 11, lineWidth: selected ? 1.5 : 1)
+        }.buttonStyle(.plain)
+    }
+    private var appearanceCard: some View {
+        BentoCard(padded: true) {
+            cardHead("Appearance") { Text("Synced with Overview").font(GaugeFont.sans(11)).foregroundColor(p.faint) }
+            HStack(spacing: 7) {
+                ForEach([(AppTheme.system, "System", "Follow macOS"), (.light, "Light", "Warm paper"), (.dark, "Dark", "Obsidian")], id: \.0) { theme, title, sub in
+                    choiceTile(selected: appState.theme == theme, title: title, sub: sub, action: { appState.setTheme(theme) }) {
+                        Group {
+                            if theme == .system {
+                                LinearGradient(stops: [.init(color: Color(hex: 0xF7F7F4), location: 0.5), .init(color: Color(hex: 0x0B0C0E), location: 0.5)], startPoint: .leading, endPoint: .trailing)
+                            } else {
+                                ZStack(alignment: .leading) {
+                                    Color(hex: theme == .light ? 0xF7F7F4 : 0x0B0C0E)
+                                    Capsule().fill(Color(hex: theme == .light ? 0x121417 : 0xF2F3F5).opacity(theme == .light ? 0.78 : 0.8)).frame(width: 34, height: 5).padding(.leading, 6)
+                                }
+                            }
+                        }.frame(height: 22).bentoSurface(.clear, border: p.line, radius: 6)
+                    }
+                }
+            }
+        }
+    }
+    private var menuBarIconCard: some View {
+        BentoCard(padded: true) {
+            Text("Menu bar icon").font(GaugeFont.sans(12.5, weight: .semibold)).foregroundColor(p.text)
+            HStack(spacing: 7) {
+                ForEach([(AppIconChoice.gauge, "Gauge", "Dial arc"), (.classic, "Classic", "Classic G")], id: \.0) { choice, title, sub in
+                    let selected = appState.iconChoice == choice
+                    choiceTile(selected: selected, title: title, sub: sub, padX: 10, action: { if !selected { Task { await appState.setIconChoice(choice) } } }) {
+                        HStack {
+                            GaugeBrandMark(choice: choice, size: 26)
+                            Spacer()
+                            HStack(spacing: 4) {
+                                GaugeBrandMark(choice: choice, size: 13, monochrome: true)
+                                Text("09:41").font(GaugeFont.mono(10, weight: .semibold)).foregroundColor(p.text)
+                            }.padding(.horizontal, 7).frame(height: 22).background(p.surface2).clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private var networkCard: some View {
+        let cfg = appState.proxyConfig, report = appState.proxyTestReport, origin = cfg.source == "environment" ? "env" : (cfg.source == "system" ? "system" : "")
+        let routeLine = report.map { $0.ok ? "Reached Google in \(max(1, $0.latencyMS)) ms" : "Failed — \($0.error.isEmpty ? "no response" : $0.error)" }
+            ?? (!cfg.url.isEmpty ? (origin.isEmpty ? cfg.url : "\(cfg.url) · \(origin)") : (cfg.source == "setting" ? "Proxy disabled" : "No proxy configured"))
+        return BentoCard(padded: true) {
+            cardHead("Network proxy") { p.pill(!cfg.url.isEmpty ? (cfg.source == "setting" ? "Custom" : "Automatic") : "Direct", !cfg.url.isEmpty ? .ok : .neutral) }
+            HStack(spacing: 6) {
+                Text(routeLine).font(GaugeFont.sans(11)).foregroundColor(report.map { $0.ok ? p.ok : p.danger } ?? p.muted).lineLimit(1)
+                Spacer(minLength: 4)
+                if !proxyFlag.isEmpty { Text(proxyFlag).font(GaugeFont.sans(10.5, weight: .medium)).foregroundColor(proxyFlagOK ? p.ok : p.danger) }
+            }
+            TextField("http://127.0.0.1:7890", text: $proxyDraft, onEditingChanged: { editing in
+                router.isEditingInput = editing
+                if !editing { saveProxy(proxyDraft) }
+            })
+            .font(GaugeFont.sans(12)).bentoInput(p).onSubmit { saveProxy(proxyDraft) }
+            HStack(spacing: 6) {
+                p.btn(appState.isTestingProxy && !proxyDetectActive ? "Testing…" : "Test route", disabled: appState.isTestingProxy) { runProxyTest(detect: false) }
+                p.btn(appState.isTestingProxy && proxyDetectActive ? "Detecting…" : "Detect local proxy", .primary, disabled: appState.isTestingProxy) { runProxyTest(detect: true) }
+            }
+            if let report {
+                p.divider(inset: 0)
+                if report.candidates.isEmpty {
+                    Text("No local proxy answered on standard ports (Clash, Surge, v2rayN).").font(GaugeFont.sans(11)).foregroundColor(p.faint)
+                } else {
+                    Text("DETECTED LOCAL PROXIES").font(GaugeFont.sans(10, weight: .semibold)).tracking(0.6).foregroundColor(p.faint)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 5)], alignment: .leading, spacing: 5) {
+                        ForEach(report.candidates) { cand in
+                            Button {
+                                proxyDraft = cand.url
+                                saveProxy(cand.url, toast: "Proxy set · refreshing…")
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(cand.url.replacingOccurrences(of: "http://", with: "")).font(GaugeFont.mono(11)).foregroundColor(p.text).lineLimit(1)
+                                    Text("\(max(1, cand.latencyMS))ms").font(GaugeFont.mono(10)).foregroundColor(p.faint)
+                                }
+                                .padding(.horizontal, 8).frame(height: 25).bentoSurface(p.surfaceSub, border: p.lineStrong, radius: 7)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            Text("Loopback calls to 127.0.0.1 (local IDE) always bypass the proxy.").font(GaugeFont.sans(11)).foregroundColor(p.faint)
+        }
+    }
+
+    private func runProxyTest(detect: Bool) {
+        proxyDetectActive = detect
+        Task { await appState.testProxy(override: proxyDraft.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+    private func saveProxy(_ raw: String, toast: String? = nil) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if toast == nil && trimmed == ((proxyField?.configured == true) ? (proxyField?.value ?? "") : "") { return }
+        Task {
+            do {
+                if trimmed.isEmpty { try await appState.deleteSetting(key: ProxyResolver.proxySettingKey) }
+                else { try await appState.saveSetting(key: ProxyResolver.proxySettingKey, value: trimmed) }
+                if let toast { router.showToast(toast) } else {
+                    proxyFlagOK = true
+                    proxyFlag = "Saved"
+                    try? await Task.sleep(for: .milliseconds(1600))
+                    if proxyFlag == "Saved" { proxyFlag = "" }
+                }
+            } catch {
+                if toast == nil {
+                    proxyFlagOK = false
+                    proxyFlag = "Not saved"
+                }
+                router.showToast(error.localizedDescription)
+            }
+        }
+    }
+    private var webhookCard: some View {
+        let configured = webhookField?.configured == true
+        return BentoCard(padded: true) {
+            cardHead("Alerts webhook") { p.pill(configured ? "Active" : "Off", configured ? .ok : .neutral) }
+            Text("POSTs JSON when a subscription changes status or runs low.").font(GaugeFont.sans(11)).foregroundColor(p.faint)
+            if confirmClearWebhook {
+                p.confirmBar("Remove saved webhook URL?", "Remove", compact: true, onCancel: { confirmClearWebhook = false }) {
+                    Task {
+                        try? await appState.deleteSetting(key: "webhook_url")
+                        confirmClearWebhook = false
+                        router.showToast("Removed")
+                    }
+                }
+            } else {
+                SecretEditorBlock(
+                    configured: configured, maskedValue: webhookField?.value ?? "Saved", emptyLabel: "Not configured",
+                    setLabel: "Set URL…", placeholder: "https://hooks.slack.com/services/…", secure: false, isEditing: editingWebhook, draft: $webhookDraft,
+                    onEdit: { on in
+                        if on { webhookDraft = "" }
+                        editingWebhook = on
+                        router.isEditingInput = on
+                    },
+                    onSave: {
+                        let trimmed = webhookDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            router.showToast("Paste a value first")
+                            return
+                        }
+                        Task {
+                            do {
+                                try await appState.saveSetting(key: "webhook_url", value: trimmed)
+                                editingWebhook = false
+                                router.isEditingInput = false
+                                router.showToast("Saved")
+                            } catch { router.showToast(error.localizedDescription) }
+                        }
+                    },
+                    onRequestRemove: { confirmClearWebhook = true; editingWebhook = false; router.isEditingInput = false },
+                    onFocusChange: { router.isEditingInput = $0 || editingWebhook }
+                )
+            }
+            p.divider(inset: 0)
+            Button { showPayload.toggle() } label: {
+                HStack {
+                    Text("Payload format")
+                    Spacer()
+                    Text(showPayload ? "JSON ▴" : "JSON ▾")
+                }
+                .font(GaugeFont.sans(11, weight: .medium)).foregroundColor(p.faint)
+            }
+            .buttonStyle(.plain)
+            if showPayload {
+                Text("{\n  \"text\": \"Gauge · antigravity: Claude & GPT at 12%\",\n  \"provider\": \"antigravity\",\n  \"message\": \"Claude & GPT at 12%\",\n  \"source\": \"gauge\"\n}")
+                    .font(GaugeFont.mono(10, weight: .regular)).foregroundColor(p.muted).padding(9).frame(maxWidth: .infinity, alignment: .leading).bentoSurface(p.surfaceSub, border: p.line, radius: 9)
+            }
+        }
+    }
+    private var aboutCard: some View {
+        let upd = appState.updateStatus
+        return BentoCard {
+            HStack(spacing: 10) {
+                GaugeBrandMark(choice: appState.iconChoice, size: 18).frame(width: 26, height: 26).bentoSurface(p.surfaceSub, border: p.line, radius: 8)
+                p.rowLabel("Gauge", upd.available ? "Release \(upd.latest) available" : "Up to date")
+                Spacer(minLength: 4)
+                p.tag(upd.current.isEmpty ? "dev" : upd.current)
+                p.btn(checkingUpdate ? "Checking…" : "Check", disabled: checkingUpdate) {
+                    checkingUpdate = true
+                    Task {
+                        await appState.checkForUpdates()
+                        checkingUpdate = false
+                        let st = appState.updateStatus
+                        router.showToast(st.state == .error ? (st.error.isEmpty ? "Update check failed" : "Update check failed: \(GaugeFormat.friendlyError(st.error))") : (st.available ? "Release \(st.latest) available" : "Gauge is up to date"))
+                    }
+                }
+            }
+            .bentoRowPad()
+        }
+    }
+}

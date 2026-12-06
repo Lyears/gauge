@@ -1,4 +1,7 @@
+.build/
+.swiftpm/
 bin/
+build/bin/
 build/icon/*
 !build/icon/AppIcon.icns
 build/dist/
