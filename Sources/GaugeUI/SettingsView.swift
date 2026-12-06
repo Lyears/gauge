@@ -47,8 +47,7 @@ enum SettingsHelper {
     static func metricSummary(for g: LayoutGroup, providers: [String], in app: AppState) -> String {
         let active = g.items.filter { !$0.hidden }, pool = active.isEmpty ? g.items : active
         let snaps = pool.compactMap { it in app.overview.quotas.first(where: { $0.provider == it.provider && $0.metric == it.metric }) }
-        let allSeries: [QuotaSeries] = snaps.flatMap { $0.series.isEmpty ? [QuotaSeries(label: $0.label, remaining: $0.remaining, total: $0.total, unit: $0.unit)] : $0.series }
-        let minPct = allSeries.filter { ($0.unit.isEmpty || $0.unit == "%") && $0.total > 0 }.map { max(0, min(100, ($0.remaining / $0.total) * 100)) }.min()
+        let minPct = snaps.flatMap(\.resolvedSeries).compactMap(\.percentRemaining).min()
         let cards = pool.count > 1 ? "\(pool.count) cards" : ""
         if let minPct { return ["\(Int(minPct.rounded()))% left", cards].filter { !$0.isEmpty }.joined(separator: " · ") }
         if let first = snaps.first { return ["\(GaugeFormat.number(first.remaining, unit: first.unit)) \(first.unit)".trimmingCharacters(in: .whitespaces), cards].filter { !$0.isEmpty }.joined(separator: " · ") }

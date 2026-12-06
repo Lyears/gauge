@@ -87,10 +87,7 @@ enum GaugeFormat {
         nf.maximumFractionDigits = unit == "%" ? 0 : (cur ? 2 : (abs(value) >= 1000 ? 0 : 1))
         return nf.string(from: NSNumber(value: value)) ?? String(format: "%.0f", value)
     }
-    static func duration(_ seconds: Double) -> String {
-        let s = max(0, Int(seconds.rounded())), m = s / 60, h = m / 60
-        return s < 60 ? "\(s)s" : (m < 60 ? "\(m)m" : (h < 24 ? (m % 60 != 0 ? "\(h)h \(m % 60)m" : "\(h)h") : "\(h / 24)d \(h % 24)h"))
-    }
+    static func duration(_ seconds: Double) -> String { UsagePace.formatSpan(seconds, includeSeconds: true) }
     static func ago(_ date: Date?, now: Date) -> String {
         guard let date, date.timeIntervalSince1970 > 0 else { return "—" }
         let s = max(0, now.timeIntervalSince(date))

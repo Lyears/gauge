@@ -26,6 +26,43 @@ public enum GaugeArtwork {
         img.isTemplate = true
         return img
     }
+    public static func trayBarsTemplateImage(primary: Double, secondary: Double?) -> NSImage {
+        let size = NSSize(width: 22, height: 22)
+        guard let rep = makeRetinaRep(size: size) else { return NSImage(size: size) }
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: size.height)
+            ctx.scaleBy(x: 1, y: -1)
+            func drawTrack(y: CGFloat, h: CGFloat, pct: Double) {
+                let rect = CGRect(x: 2, y: y, width: 18, height: h), r = min(2.0, h / 2)
+                let framePath = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: r, cornerHeight: r, transform: nil)
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.75).cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.addPath(framePath)
+                ctx.strokePath()
+                let fillW = max(0, min(18, (CGFloat(max(0, min(100, pct))) / 100.0 * 18.0).rounded()))
+                if fillW >= 1 {
+                    ctx.saveGState()
+                    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+                    ctx.clip()
+                    ctx.setFillColor(NSColor.black.cgColor)
+                    ctx.fill(CGRect(x: 2, y: y, width: fillW, height: h))
+                    ctx.restoreGState()
+                }
+            }
+            if let secondary {
+                drawTrack(y: 5.5, h: 6.0, pct: primary)
+                drawTrack(y: 13.5, h: 3.5, pct: secondary)
+            } else {
+                drawTrack(y: 7.5, h: 7.0, pct: primary)
+            }
+            ctx.restoreGState()
+        }
+        let img = NSImage(size: size)
+        img.addRepresentation(rep)
+        img.isTemplate = true
+        return img
+    }
     fileprivate static func drawMark(choice: AppIconChoice, in ctx: CGContext, monochrome: CGColor?) {
         let deg = CGFloat.pi / 180.0
         ctx.setLineWidth(3.0)
@@ -104,17 +141,32 @@ struct SegmentedMeterBar: View {
     let percent: Double
     let tint: Color
     let tone: QuotaTone
+    var expectedRemaining: Double?
+    var paceStage: UsagePace.Stage = .onTrack
     @Environment(\.gaugePalette) private var p
     var body: some View {
         let clamped = max(0, min(100, percent)), lit = Int((clamped / 100.0 * 40.0).rounded())
         let onColor = tone == .danger ? p.danger : (tone == .warning ? p.warn : tint)
+        let tickColor = paceStage == .farAhead ? p.danger : (paceStage == .ahead ? p.warn : p.text.opacity(0.62))
         Canvas { ctx, size in
-            let segW = max(1, (size.width - 78) / 40)
+            let segW = max(1, (size.width - 78) / 40), barY: CGFloat = 2, barH = max(4, size.height - 2)
             for i in 0..<40 {
-                ctx.fill(Path(roundedRect: CGRect(x: CGFloat(i) * (segW + 2), y: 0, width: segW, height: size.height), cornerRadius: 1), with: .color(i < lit ? onColor : onColor.opacity(0.16)))
+                ctx.fill(Path(roundedRect: CGRect(x: CGFloat(i) * (segW + 2), y: barY, width: segW, height: barH), cornerRadius: 1), with: .color(i < lit ? onColor : onColor.opacity(0.16)))
+            }
+            if let expected = expectedRemaining, expected > 4, expected < 96 {
+                let cx = max(2, min(size.width - 2, CGFloat(expected / 100.0) * size.width))
+                // Crisp background cutout + 1pt gauge tick + subtle top pointer triangle
+                ctx.fill(Path(CGRect(x: cx - 1.25, y: barY, width: 2.5, height: barH)), with: .color(p.bg.opacity(0.88)))
+                ctx.fill(Path(roundedRect: CGRect(x: cx - 0.5, y: barY, width: 1.0, height: barH), cornerRadius: 0.5), with: .color(tickColor))
+                var tri = Path()
+                tri.move(to: CGPoint(x: cx, y: barY + 0.5))
+                tri.addLine(to: CGPoint(x: cx - 2.2, y: 0))
+                tri.addLine(to: CGPoint(x: cx + 2.2, y: 0))
+                tri.closeSubpath()
+                ctx.fill(tri, with: .color(tickColor))
             }
         }
-        .frame(height: 9).accessibilityLabel("\(Int(clamped.rounded()))% remaining")
+        .frame(height: 11).accessibilityLabel("\(Int(clamped.rounded()))% remaining")
     }
 }
 

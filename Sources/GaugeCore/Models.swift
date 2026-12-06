@@ -471,6 +471,8 @@ public enum SettingsCatalog {
             field(ProxyResolver.proxySettingKey, "Proxy", .proxy, "http://127.0.0.1:7890", opt: true),
             secret("webhook_url", "Alert webhook", "https://hooks.slack.com/services/…"),
             field(AppIconChoice.settingKey, "Icon", .select, help: "Menu bar and window mark.", def: AppIconChoice.gauge.rawValue, opts: AppIconChoice.allCases.map(\.rawValue)),
+            field(MenuBarStyle.settingKey, "Menu bar display", .select, help: "Show icon, live usage bars, or icon with remaining %.", def: MenuBarStyle.iconPercent.rawValue, opts: MenuBarStyle.allCases.map(\.rawValue)),
+            field(QuotaAlertTracker.settingKey, "Usage notifications", .switch, help: "macOS notifications on low quota (<=20%), depletion, and reset.", def: "on", opts: ["on", "off"]),
         ]),
     ]
 

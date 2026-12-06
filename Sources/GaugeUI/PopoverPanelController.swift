@@ -13,6 +13,7 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private let popover: NSPopover
     private let hostingController: NSHostingController<PopoverRootView>
+    private var lastStatusRenderKey: String = ""
     private var cancellables: Set<AnyCancellable> = []
 
     public init(appState: AppState, router: PopoverRouter, onQuit: @escaping () -> Void) {
@@ -32,10 +33,8 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         pop.delegate = self
         hosting.view.layoutSubtreeIfNeeded()
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = item.button {
-            btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
-            btn.imagePosition = .imageOnly
             btn.toolTip = "Gauge"
             btn.target = self
             btn.action = #selector(statusItemClicked(_:))
@@ -43,11 +42,57 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         }
         statusItem = item
         applyTheme(appState.theme)
+        updateStatusButton(force: true)
         appState.$theme.receive(on: RunLoop.main).sink { [weak self] in self?.applyTheme($0) }.store(in: &cancellables)
+        appState.$iconChoice.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatusButton() }.store(in: &cancellables)
+        appState.$menuBarStyle.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatusButton() }.store(in: &cancellables)
+        appState.$overview.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatusButton() }.store(in: &cancellables)
     }
 
-    public func updateIcon(_ choice: AppIconChoice) {
-        statusItem?.button?.image = GaugeArtwork.trayTemplateImage(choice: choice)
+    public func updateIcon(_ choice: AppIconChoice) { updateStatusButton(force: true) }
+
+    private func updateStatusButton(force: Bool = false) {
+        guard let item = statusItem, let btn = item.button else { return }
+        let summary = MenuBarSummary.from(overview: appState.overview)
+        let pInt = summary.map { Int($0.primaryPercent.rounded()) }
+        let sInt = summary?.secondaryPercent.map { Int($0.rounded()) }
+        let key = "\(appState.iconChoice.rawValue)|\(appState.menuBarStyle.rawValue)|\(pInt ?? -1)|\(sInt ?? -1)"
+        guard force || key != lastStatusRenderKey else { return }
+        lastStatusRenderKey = key
+
+        let monoFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        switch appState.menuBarStyle {
+        case .icon:
+            item.length = NSStatusItem.squareLength
+            btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
+            btn.imagePosition = .imageOnly
+            btn.title = ""
+        case .bars:
+            item.length = NSStatusItem.squareLength
+            if let summary {
+                btn.image = GaugeArtwork.trayBarsTemplateImage(primary: summary.primaryPercent, secondary: summary.secondaryPercent)
+            } else {
+                btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
+            }
+            btn.imagePosition = .imageOnly
+            btn.title = ""
+        case .iconPercent:
+            btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
+            if let pInt {
+                item.length = NSStatusItem.variableLength
+                btn.imagePosition = .imageLeading
+                btn.attributedTitle = NSAttributedString(string: " \(pInt)%", attributes: [.font: monoFont])
+            } else {
+                item.length = NSStatusItem.squareLength
+                btn.imagePosition = .imageOnly
+                btn.title = ""
+            }
+        }
+        if let summary, let pInt {
+            btn.toolTip = summary.label.isEmpty ? "Gauge · \(pInt)% left" : "Gauge · \(summary.label) \(pInt)% left"
+        } else {
+            btn.toolTip = "Gauge"
+        }
     }
 
     private func applyTheme(_ theme: AppTheme) {

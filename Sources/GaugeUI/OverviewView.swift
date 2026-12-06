@@ -249,7 +249,7 @@ private struct OverviewContentView: View {
 
     private func poolCard(snap: QuotaSnapshot, label: String) -> some View {
         let tint = p.tint(for: snap.provider, metric: snap.metric), base = LayoutBuilder.metricBase(snap.metric)
-        let list = snap.series.isEmpty ? [QuotaSeries(label: "current", remaining: snap.remaining, total: snap.total, unit: snap.unit, resetAt: snap.resetAt)] : snap.series
+        let list = snap.resolvedSeries
         return VStack(alignment: .leading, spacing: 0) {
             if !label.isEmpty {
                 HStack(spacing: 6) {
@@ -259,16 +259,18 @@ private struct OverviewContentView: View {
                 .padding(.init(top: 5, leading: 14, bottom: 0, trailing: 14))
             }
             ForEach(Array(list.enumerated()), id: \.offset) { _, s in
-                let unit = s.unit.isEmpty ? "%" : s.unit, pct = s.total > 0 ? max(0, min(100, (s.remaining / s.total) * 100)) : 0
+                let unit = s.unit.isEmpty ? "%" : s.unit, pct = s.percentRemaining ?? (s.total > 0 ? max(0, min(100, (s.remaining / s.total) * 100)) : 0)
                 let tone: QuotaTone = unit == "%" ? GaugeFormat.tone(for: pct) : .ok, cd = GaugeFormat.countdown(s.resetAt, now: now)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                let pace = s.percentRemaining.flatMap { UsagePace.evaluate(label: s.label, remainingPercent: $0, resetAt: s.resetAt, now: now) }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(s.label.isEmpty ? "current" : s.label).font(GaugeFont.sans(12)).foregroundColor(p.muted)
                         HStack(spacing: 3) {
                             Text("◷").font(GaugeFont.sans(10)).opacity(0.75)
                             Text(cd.text).font(GaugeFont.sans(10.5, weight: s.resetAt == nil ? .regular : .medium).monospacedDigit()).foregroundColor(cd.soon ? p.warn : p.faint)
                         }
                         .foregroundColor(p.faint)
+                        paceBadge(pace)
                         Spacer(minLength: 4)
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text(GaugeFormat.number(s.remaining, unit: unit)).font(GaugeFont.sans(17, weight: .semibold).monospacedDigit()).tracking(-0.5)
@@ -276,9 +278,31 @@ private struct OverviewContentView: View {
                             Text(unit == "%" ? "% left" : unit).font(GaugeFont.sans(10, weight: .medium)).foregroundColor(p.faint)
                         }
                     }
-                    SegmentedMeterBar(percent: pct, tint: tint, tone: tone)
+                    SegmentedMeterBar(percent: pct, tint: tint, tone: tone, expectedRemaining: pace?.expectedRemainingPercent, paceStage: pace?.stage ?? .onTrack)
                 }
+                .help(pace?.summaryText ?? "")
                 .padding(.init(top: 4, leading: 14, bottom: 6, trailing: 14))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func paceBadge(_ pace: UsagePace?) -> some View {
+        if let pace, let badge = pace.compactLabel {
+            if pace.stage.isAhead {
+                let fg = pace.stage == .farAhead ? p.danger : p.warn
+                Text(badge)
+                    .font(GaugeFont.sans(9.5, weight: .semibold).monospacedDigit())
+                    .foregroundColor(fg)
+                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                    .background(fg.opacity(0.14))
+                    .clipShape(Capsule())
+                    .lineLimit(1)
+            } else {
+                Text("· \(badge)")
+                    .font(GaugeFont.sans(10, weight: .regular).monospacedDigit())
+                    .foregroundColor(p.faint)
+                    .lineLimit(1)
             }
         }
     }

@@ -25,8 +25,11 @@ APKDMG    := $(DIST)/Gauge-$(SEMVER)-macos-$(ARCH_TAG).dmg
 
 .PHONY: test build icons app app-universal run-app dmg dist clean version-check
 
+CLT_TESTING_MACRO := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
+TEST_PLUGIN_FLAGS := $(if $(wildcard $(CLT_TESTING_MACRO)),-Xswiftc -load-plugin-library -Xswiftc $(CLT_TESTING_MACRO),)
+
 test:
-	swift test --scratch-path .build/test -Xswiftc -warnings-as-errors
+	swift test --scratch-path .build/test -Xswiftc -warnings-as-errors $(TEST_PLUGIN_FLAGS)
 
 build:
 	swift build $(SWIFT_RELEASE_FLAGS)

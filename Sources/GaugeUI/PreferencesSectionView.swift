@@ -99,6 +99,21 @@ struct PreferencesSectionView: View {
                     }
                 }
             }
+            p.divider(inset: 0)
+            HStack(spacing: 8) {
+                Text("Display").font(GaugeFont.sans(11.5, weight: .medium)).foregroundColor(p.muted)
+                Spacer(minLength: 4)
+                HStack(spacing: 3) {
+                    ForEach([(MenuBarStyle.icon, "Icon"), (.bars, "Bars"), (.iconPercent, "Icon + %")], id: \.0) { style, label in
+                        let on = appState.menuBarStyle == style
+                        Button { if !on { Task { await appState.setMenuBarStyle(style) } } } label: {
+                            Text(label).font(GaugeFont.sans(11, weight: on ? .semibold : .medium)).foregroundColor(on ? p.text : p.faint)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(on ? p.surface : .clear).clipShape(RoundedRectangle(cornerRadius: 6))
+                        }.buttonStyle(.plain)
+                    }
+                }.padding(2).bentoSurface(p.surfaceSub, border: p.line, radius: 8)
+            }
         }
     }
     private var networkCard: some View {
@@ -177,8 +192,14 @@ struct PreferencesSectionView: View {
     private var webhookCard: some View {
         let configured = webhookField?.configured == true
         return BentoCard(padded: true) {
-            cardHead("Alerts webhook") { p.pill(configured ? "Active" : "Off", configured ? .ok : .neutral) }
-            Text("POSTs JSON when a subscription changes status or runs low.").font(GaugeFont.sans(11)).foregroundColor(p.faint)
+            cardHead("Alerts & notifications") { p.pill(appState.usageNotificationsEnabled || configured ? "Active" : "Off", appState.usageNotificationsEnabled || configured ? .ok : .neutral) }
+            HStack(spacing: 8) {
+                p.rowLabel("Usage notifications", "Alert on low quota (≤20%), depletion & reset")
+                Spacer(minLength: 4)
+                Toggle("", isOn: Binding(get: { appState.usageNotificationsEnabled }, set: { val in Task { await appState.setUsageNotifications(val) } })).labelsHidden().toggleStyle(CarbonSwitchStyle())
+            }
+            p.divider(inset: 0)
+            Text("Webhook POSTs JSON when a subscription changes status or runs low.").font(GaugeFont.sans(11)).foregroundColor(p.faint)
             if confirmClearWebhook {
                 p.confirmBar("Remove saved webhook URL?", "Remove", compact: true, onCancel: { confirmClearWebhook = false }) {
                     Task {
