@@ -14,10 +14,10 @@ public enum GaugeArtwork {
         guard let rep = makeRetinaRep(size: size) else { return NSImage(size: size) }
         if let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext {
             ctx.saveGState()
-            ctx.translateBy(x: 0, y: 44)
+            ctx.translateBy(x: 0, y: size.height)
             ctx.scaleBy(x: 1, y: -1)
-            ctx.translateBy(x: 3.3, y: 3.3)
-            ctx.scaleBy(x: 1.7, y: 1.7)
+            ctx.translateBy(x: 1.65, y: 1.65)
+            ctx.scaleBy(x: 0.85, y: 0.85)
             drawMark(choice: choice, in: ctx, monochrome: NSColor.black.cgColor)
             ctx.restoreGState()
         }

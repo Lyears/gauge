@@ -1,6 +1,8 @@
+import AppKit
 import CryptoKit
 import Foundation
 @testable import GaugeCore
+import GaugeUI
 import SQLite3
 import Testing
 
@@ -315,6 +317,28 @@ struct EngineLayoutOAuthTests {
         #expect(elapsed < .seconds(1))
         await #expect(throws: SQLiteStoreError.self) {
             try await store.set("after_shutdown", value: "fail")
+        }
+    }
+
+    @Test("Menu bar template icons render centered 44x44 retina bitmaps without clipping")
+    func menuBarTemplateIconBounds() throws {
+        for choice in [AppIconChoice.gauge, .classic] {
+            let img = GaugeArtwork.trayTemplateImage(choice: choice)
+            #expect(img.isTemplate)
+            #expect(img.size == NSSize(width: 22, height: 22))
+            let rep = try #require(img.representations.first as? NSBitmapImageRep)
+            #expect(rep.pixelsWide == 44 && rep.pixelsHigh == 44)
+            var minX = 44, maxX = -1, minY = 44, maxY = -1, nz = 0
+            for y in 0..<44 {
+                for x in 0..<44 where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
+                    nz += 1
+                    minX = min(minX, x); maxX = max(maxX, x)
+                    minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+            #expect(nz > 250)
+            #expect(minX >= 6 && maxX <= 38)
+            #expect(minY >= 4 && maxY <= 40)
         }
     }
 

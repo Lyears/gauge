@@ -33,7 +33,7 @@ let package = Package(
         ),
         .testTarget(
             name: "GaugeTests",
-            dependencies: ["GaugeCore", "GaugeProviders"],
+            dependencies: ["GaugeCore", "GaugeProviders", "GaugeUI"],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]
