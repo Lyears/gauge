@@ -147,26 +147,26 @@ struct SegmentedMeterBar: View {
     var body: some View {
         let clamped = max(0, min(100, percent)), lit = Int((clamped / 100.0 * 40.0).rounded())
         let onColor = tone == .danger ? p.danger : (tone == .warning ? p.warn : tint)
-        let tickColor = paceStage == .farAhead ? p.danger : (paceStage == .ahead ? p.warn : p.text.opacity(0.62))
+        let tickColor = paceStage == .farAhead ? p.danger : (paceStage == .ahead ? p.warn : p.text)
         Canvas { ctx, size in
-            let segW = max(1, (size.width - 78) / 40), barY: CGFloat = 2, barH = max(4, size.height - 2)
+            let segW = max(1, (size.width - 78) / 40), barY: CGFloat = 4, barH: CGFloat = 9
             for i in 0..<40 {
                 ctx.fill(Path(roundedRect: CGRect(x: CGFloat(i) * (segW + 2), y: barY, width: segW, height: barH), cornerRadius: 1), with: .color(i < lit ? onColor : onColor.opacity(0.16)))
             }
-            if let expected = expectedRemaining, expected > 4, expected < 96 {
-                let cx = max(2, min(size.width - 2, CGFloat(expected / 100.0) * size.width))
-                // Crisp background cutout + 1pt gauge tick + subtle top pointer triangle
-                ctx.fill(Path(CGRect(x: cx - 1.25, y: barY, width: 2.5, height: barH)), with: .color(p.bg.opacity(0.88)))
-                ctx.fill(Path(roundedRect: CGRect(x: cx - 0.5, y: barY, width: 1.0, height: barH), cornerRadius: 0.5), with: .color(tickColor))
+            if let expected = expectedRemaining, expected > 3, expected < 97 {
+                let cx = max(4, min(size.width - 4, CGFloat(expected / 100.0) * size.width))
+                // Wide clean cutout + bold 2pt gauge needle + crisp top pointer triangle
+                ctx.fill(Path(CGRect(x: cx - 2.2, y: barY - 0.5, width: 4.4, height: barH + 1.5)), with: .color(p.bg))
+                ctx.fill(Path(roundedRect: CGRect(x: cx - 1.0, y: barY - 1.0, width: 2.0, height: barH + 2.5), cornerRadius: 1.0), with: .color(tickColor))
                 var tri = Path()
                 tri.move(to: CGPoint(x: cx, y: barY + 0.5))
-                tri.addLine(to: CGPoint(x: cx - 2.2, y: 0))
-                tri.addLine(to: CGPoint(x: cx + 2.2, y: 0))
+                tri.addLine(to: CGPoint(x: cx - 3.6, y: 0))
+                tri.addLine(to: CGPoint(x: cx + 3.6, y: 0))
                 tri.closeSubpath()
                 ctx.fill(tri, with: .color(tickColor))
             }
         }
-        .frame(height: 11).accessibilityLabel("\(Int(clamped.rounded()))% remaining")
+        .frame(height: 15).accessibilityLabel("\(Int(clamped.rounded()))% remaining")
     }
 }
 

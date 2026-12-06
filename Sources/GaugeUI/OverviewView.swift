@@ -281,7 +281,7 @@ private struct OverviewContentView: View {
                     SegmentedMeterBar(percent: pct, tint: tint, tone: tone, expectedRemaining: pace?.expectedRemainingPercent, paceStage: pace?.stage ?? .onTrack)
                 }
                 .help(pace?.summaryText ?? "")
-                .padding(.init(top: 4, leading: 14, bottom: 6, trailing: 14))
+                .padding(.init(top: 2, leading: 14, bottom: 4, trailing: 14))
             }
         }
     }
@@ -292,16 +292,16 @@ private struct OverviewContentView: View {
             if pace.stage.isAhead {
                 let fg = pace.stage == .farAhead ? p.danger : p.warn
                 Text(badge)
-                    .font(GaugeFont.sans(9.5, weight: .semibold).monospacedDigit())
+                    .font(GaugeFont.sans(10, weight: .semibold).monospacedDigit())
                     .foregroundColor(fg)
-                    .padding(.horizontal, 5).padding(.vertical, 1.5)
-                    .background(fg.opacity(0.14))
+                    .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+                    .background(fg.opacity(0.16))
                     .clipShape(Capsule())
                     .lineLimit(1)
             } else {
                 Text("· \(badge)")
-                    .font(GaugeFont.sans(10, weight: .regular).monospacedDigit())
-                    .foregroundColor(p.faint)
+                    .font(GaugeFont.sans(10.5, weight: .medium).monospacedDigit())
+                    .foregroundColor(p.muted)
                     .lineLimit(1)
             }
         }
