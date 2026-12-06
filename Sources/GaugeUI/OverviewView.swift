@@ -13,18 +13,19 @@ struct PopoverHeightKey: PreferenceKey {
 public struct PopoverRootView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var router: PopoverRouter
-    var onHeightChange: ((CGFloat) -> Void)?
+    var standaloneCard: Bool
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var contentHeight: CGFloat = 560
     @ViewState private var manualRefreshing = false
     @ViewState private var updateClickedAt: Date?
     @ViewState private var updateCommitting = false
     @ViewState private var lastUpdateError = ""
 
-    public init(appState: AppState, router: PopoverRouter, onHeightChange: ((CGFloat) -> Void)? = nil) {
+    public init(appState: AppState, router: PopoverRouter, standaloneCard: Bool = false) {
         self.appState = appState
         self.router = router
-        self.onHeightChange = onHeightChange
+        self.standaloneCard = standaloneCard
     }
 
     private var effectiveScheme: ColorScheme { appState.theme == .light ? .light : (appState.theme == .dark ? .dark : systemScheme) }
@@ -90,15 +91,23 @@ public struct PopoverRootView: View {
                 }
                 SyncFooterView(appState: appState, router: router, now: now, isRefreshing: isRefreshing, animatePulse: appState.isPopoverVisible && !reduceMotion)
             }
-            .padding(router.isSettingsOpen ? 0 : 8).frame(width: 372).background(p.bg)
+            .padding(router.isSettingsOpen ? 0 : 8)
+            .frame(width: 372, height: standaloneCard ? nil : contentHeight)
+            .background(p.bg.ignoresSafeArea())
             if let toast = router.toastMessage {
                 Text(toast).font(GaugeFont.sans(12, weight: .medium)).foregroundColor(p.bg).lineLimit(2).multilineTextAlignment(.center)
                     .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: 344).background(p.text).clipShape(RoundedRectangle(cornerRadius: 10))
                     .shadow(color: .black.opacity(p.isDark ? 0.35 : 0.14), radius: 10, y: 4).padding(.bottom, 34).allowsHitTesting(false).transition(.opacity)
             }
-        }.environment(\.gaugePalette, p).clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(p.line, lineWidth: 1))
-            .onPreferenceChange(PopoverHeightKey.self) { if $0 > 40 { onHeightChange?($0) } }
+        }
+        .environment(\.gaugePalette, p)
+        .clipShape(RoundedRectangle(cornerRadius: standaloneCard ? 12 : 0))
+        .overlay { if standaloneCard { RoundedRectangle(cornerRadius: 12).strokeBorder(p.line, lineWidth: 1) } }
+        .onPreferenceChange(PopoverHeightKey.self) { measured in
+            guard measured > 40 else { return }
+            let clamped = max(PopoverPanelController.minHeight, min(PopoverPanelController.maxHeight, ceil(measured)))
+            if abs(clamped - contentHeight) > 1 { contentHeight = clamped }
+        }
     }
     private func overviewHeader(_ p: GaugePalette) -> some View {
         HStack(spacing: 8) {
