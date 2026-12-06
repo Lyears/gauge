@@ -16,14 +16,11 @@ Coordinates are chosen so straight edges and outer stroke edges land on whole
 pixels at 22px and 44px.
 
   app icon   1024 canvas, 824 rounded card on Apple's grid -> AppIcon.icns (gauge,
-             white g on a black card)
-             plus a PNG of each mark's card for previews
-  tray icon  22x22 (+44x44 retina) black-on-alpha template per mark
-  web mark   web/mark.svg (gauge, on its own small black card) and
-             web/mark-classic.svg (bare arcs)
+             white g on a black card) plus a PNG preview per mark
 
 SVG is generated here so the geometry lives in one place; nothing binary is
 hand-edited. Run `make icons` after changing the numbers below.
+Menu-bar template icons are rendered directly in CoreGraphics (`GaugeArtwork.swift`).
 """
 
 from __future__ import annotations
@@ -36,8 +33,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "icon"
-ASSETS = ROOT / "cmd" / "gauge" / "assets"
-WEB = ROOT / "web"
 
 GRID = 22.0
 
@@ -342,32 +337,9 @@ def build_app_icon() -> Path:
     return BUILD / "AppIcon.icns"
 
 
-def build_tray_icons() -> list[Path]:
-    ASSETS.mkdir(parents=True, exist_ok=True)
-    out = []
-    for name in MARKS:
-        for px, file in zip((22, 44), tray_names(name)):
-            svg_path = BUILD / f"tray-{name}-{px}.svg"
-            svg_path.write_text(tray_svg(px, name), encoding="utf-8")
-            rasterize(svg_path, ASSETS / file, px, px)
-            out.append(ASSETS / file)
-    return out
-
-
-def build_web_marks() -> list[Path]:
-    out = []
-    for name in MARKS:
-        path = web_mark_path(name)
-        path.write_text(mark_svg(name, 32), encoding="utf-8")
-        out.append(path)
-    return out
-
-
 def main() -> None:
     icns = build_app_icon()
     print(f"icons: {icns.relative_to(ROOT)}")
-    for path in build_tray_icons() + build_web_marks():
-        print(f"icons: {path.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

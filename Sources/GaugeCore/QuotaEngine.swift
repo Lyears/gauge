@@ -218,7 +218,7 @@ public actor QuotaEngine {
         return (run, collectError)
     }
 
-    // MARK: - Retry, Timeout & Backoff (Aligned with internal/engine/scheduler.go)
+    // MARK: - Retry, Timeout & Backoff
 
     private func collectWithRetry(provider: any QuotaProvider, manual: Bool) async throws -> [QuotaSnapshot] {
         do { return try await collectOnce(provider, manual) }

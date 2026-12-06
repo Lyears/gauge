@@ -81,7 +81,7 @@ public enum JSONValue: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Core Domain Models (Aligned with internal/model/model.go)
+// MARK: - Core Domain Models
 
 public enum QuotaStatus: String, Codable, Hashable, Sendable {
     case ok, warning, error, unconfigured, running, idle
@@ -284,7 +284,7 @@ public struct StoredLayout: Codable, Equatable, Hashable, Sendable {
     public init(groups: [StoredGroup] = []) { self.groups = groups }
     public init(from decoder: Decoder) throws { groups = try decoder.container(keyedBy: CodingKeys.self).d(.groups, []) }
 
-    /// Drops malformed entries and duplicates, enforcing 50 groups / 200 items caps (aligned with Go StoredLayout.Validate).
+    /// Drops malformed entries and duplicates, enforcing 50 groups / 200 items caps.
     public func validated() -> StoredLayout {
         var outGroups: [StoredGroup] = [], seenGroup = Set<String>(), seenItem = Set<String>()
         for g in groups {
@@ -392,7 +392,7 @@ public enum OAuthFlowState: Equatable, Sendable {
     case failed(message: String)
 }
 
-// MARK: - Settings Schema & Validation (Aligned with internal/app/http.go)
+// MARK: - Settings Schema & Validation
 
 public enum SettingFieldKind: String, Sendable { case text, number, secret, `switch`, select, proxy }
 

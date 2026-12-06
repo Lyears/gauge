@@ -33,7 +33,7 @@ private final class UpdateRedirectDelegate: NSObject, URLSessionTaskDelegate, @u
     }
 }
 
-/// Seamless Ed25519-verified auto-update manager aligned with Go `internal/updater/`.
+/// Seamless Ed25519-verified auto-update manager.
 public actor UpdateManager {
     public static let appSlug = "gauge", defaultRepo = "abcdlsj/gauge"
     public static let expectedBundleID = "com.abcdlsj.gauge", expectedBundleName = "Gauge.app"

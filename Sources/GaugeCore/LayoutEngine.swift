@@ -1,7 +1,7 @@
 import Foundation
 
 /// Builds subscription-oriented LayoutGroups from snapshots, accounts, and stored user layout.
-/// Aligned with Go `internal/engine/layout.go`.
+/// Subscription-oriented layout builder for grouping, ordering, and hiding cards.
 public enum LayoutBuilder {
     public static let layoutKey = "display_layout"
     public static let sessionGroupID = "flow-colab"

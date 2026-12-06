@@ -45,7 +45,7 @@ public actor ProxyResolver {
 
     deinit { directSession.invalidateAndCancel() }
 
-    // MARK: - Static Resolution & Validation (Aligned with internal/providers/proxy.go)
+    // MARK: - Static Resolution & Validation
 
     public static func resolve(setting: String) -> ProxyConfig {
         let s = setting.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -19,7 +19,7 @@ public enum GaugeCryptoError: Error, LocalizedError, Sendable {
 }
 
 public enum KeyStore {
-    /// Resolves the 32-byte at-rest encryption key (aligned with internal/store/crypto.go):
+    /// Resolves the 32-byte at-rest encryption key:
     /// 1. GAUGE_SECRET_KEY (SHA-256)  2. Existing key file (>= 32 bytes)  3. Newly generated 32-byte key (0700/0600).
     public static func loadKey(at url: URL) throws -> SymmetricKey {
         if let env = ProcessInfo.processInfo.environment["GAUGE_SECRET_KEY"], !env.isEmpty {
@@ -38,7 +38,7 @@ public enum KeyStore {
     }
 }
 
-/// Byte-compatible AES-256-GCM sealer/opener matching Go's `enc1:<base64(nonce12 || ciphertext || tag16)>`.
+/// AES-256-GCM sealer/opener using the `enc1:<base64(nonce12 || ciphertext || tag16)>` wire format.
 public struct SecretBox: Sendable {
     public static let encPrefix = "enc1:"
     private let key: SymmetricKey
@@ -60,7 +60,7 @@ public struct SecretBox: Sendable {
     }
 }
 
-/// Reports whether a kv_store key must be encrypted at rest (aligned with internal/store/crypto.go).
+/// Reports whether a kv_store key must be encrypted at rest.
 public func isSensitiveKey(_ key: String) -> Bool {
     let lower = key.lowercased()
     return ["token", "cookie", "secret", "key", "json", "password", "webhook"].contains { lower.contains($0) }

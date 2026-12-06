@@ -7,21 +7,35 @@ SIGN_IDENTITY ?= $(if $(MACOS_SIGN_IDENTITY),$(MACOS_SIGN_IDENTITY),$(if $(APPLE
 SIGN_IDENTITY := $(if $(strip $(SIGN_IDENTITY)),$(strip $(SIGN_IDENTITY)),-)
 
 SWIFT_RELEASE_FLAGS := -c release -Xswiftc -Osize -Xswiftc -warnings-as-errors
-ARCHS   ?= $(shell uname -m)
-DIST    := build/dist
-APP     := build/bin/Gauge.app
-APPICON := build/icon/AppIcon.icns
-APKZIP  := $(DIST)/Gauge-$(SEMVER)-macos.zip
-DMGROOT := build/dmg
-APKDMG  := $(DIST)/Gauge-$(SEMVER)-macos.dmg
+ARCHS     ?= $(shell uname -m)
+UNIVERSAL ?= 0
+DIST      := build/dist
+APP       := build/bin/Gauge.app
+APPICON   := build/icon/AppIcon.icns
+DMGROOT   := build/dmg
+ifeq ($(UNIVERSAL),1)
+APP_TARGET := app-universal
+ARCH_TAG   := universal
+else
+APP_TARGET := app
+ARCH_TAG   := $(ARCHS)
+endif
+APKZIP    := $(DIST)/Gauge-$(SEMVER)-macos-$(ARCH_TAG).zip
+APKDMG    := $(DIST)/Gauge-$(SEMVER)-macos-$(ARCH_TAG).dmg
 
-.PHONY: test build app app-universal run-app dmg dist clean version-check
+.PHONY: test build icons app app-universal run-app dmg dist clean version-check
 
 test:
 	swift test -Xswiftc -warnings-as-errors
 
 build:
 	swift build $(SWIFT_RELEASE_FLAGS)
+
+$(APPICON):
+	python3 scripts/make_icons.py
+
+icons:
+	python3 scripts/make_icons.py
 
 app: $(APPICON)
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
@@ -52,12 +66,13 @@ app-universal: $(APPICON)
 		-c "Set :CFBundleIdentifier com.abcdlsj.gauge" "$(APP)/Contents/Info.plist"
 	@cp $(APPICON) "$(APP)/Contents/Resources/AppIcon.icns"
 	@codesign --force --deep --sign "$(SIGN_IDENTITY)" "$(APP)"
+	@echo "signed $(APP) with $(if $(filter -,$(SIGN_IDENTITY)),ad-hoc,$(SIGN_IDENTITY))"
 	@echo "built universal $(APP) $(SEMVER) ($(BUILDNUM)) ($$(du -sh "$(APP)/Contents/MacOS/Gauge" | cut -f1))"
 
 run-app: app
 	open "$(APP)"
 
-dmg: app
+dmg: $(APP_TARGET)
 	@mkdir -p "$(DIST)"
 	@rm -rf "$(DMGROOT)"
 	@mkdir -p "$(DMGROOT)"
@@ -69,7 +84,7 @@ dmg: app
 	@rm -rf "$(DMGROOT)"
 	@echo "built $(APKDMG) ($$(du -h "$(APKDMG)" | cut -f1))"
 
-dist: app dmg
+dist: dmg
 	@mkdir -p "$(DIST)"
 	@rm -f "$(APKZIP)"
 	@ditto -c -k --keepParent "$(APP)" "$(APKZIP)"

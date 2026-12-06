@@ -53,10 +53,9 @@ struct CryptoAndStoreTests {
 
     // MARK: - SecretBox & Sensitive Key Boundary
 
-    @Test("SecretBox AES-256-GCM matches Go cipher.NewGCM nonce||ct||tag layout and sensitive key rules")
-    func secretBoxGoInteropAndSensitiveKeys() throws {
-        // 32-byte key (matching Go sha256.Sum256([]byte("go-compat-seed")))
-        let keyBytes = Data(SHA256.hash(data: Data("go-compat-seed".utf8)))
+    @Test("SecretBox AES-256-GCM uses enc1 nonce||ct||tag wire layout and sensitive key rules")
+    func secretBoxWireLayoutAndSensitiveKeys() throws {
+        let keyBytes = Data(SHA256.hash(data: Data("gauge-secret-seed".utf8)))
         let key = SymmetricKey(data: keyBytes)
         let box = SecretBox(key: key)
 
@@ -68,7 +67,7 @@ struct CryptoAndStoreTests {
         let plainBytes = Data(plaintext.utf8)
         #expect(decoded.count == 12 + plainBytes.count + 16)
 
-        // Explicitly slice nonce(12) || ct || tag(16) as Go cipher.NewGCM.Open does
+        // Explicitly slice nonce(12) || ct || tag(16) wire layout
         let nonce = try AES.GCM.Nonce(data: decoded.prefix(12))
         let ct = decoded.dropFirst(12).dropLast(16)
         let tag = decoded.suffix(16)
@@ -76,15 +75,15 @@ struct CryptoAndStoreTests {
         #expect(reopened == plainBytes)
         #expect(try box.open(sealed) == plaintext)
 
-        // Go cipher.NewGCM.Seal(nonce, nonce, plain, nil) constructed independently with fixed 12B nonce
+        // Independent AES-GCM sealed payload with fixed 12B nonce
         let fixedNonce = Data([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c])
-        let gcmSealed = try AES.GCM.seal(Data("from-go-store".utf8), using: key, nonce: AES.GCM.Nonce(data: fixedNonce))
-        var goWire = Data()
-        goWire.append(fixedNonce)
-        goWire.append(gcmSealed.ciphertext)
-        goWire.append(gcmSealed.tag)
-        let goStored = "enc1:" + goWire.base64EncodedString()
-        #expect(try box.open(goStored) == "from-go-store")
+        let gcmSealed = try AES.GCM.seal(Data("from-external-store".utf8), using: key, nonce: AES.GCM.Nonce(data: fixedNonce))
+        var wire = Data()
+        wire.append(fixedNonce)
+        wire.append(gcmSealed.ciphertext)
+        wire.append(gcmSealed.tag)
+        let stored = "enc1:" + wire.base64EncodedString()
+        #expect(try box.open(stored) == "from-external-store")
 
         // Plaintext passthrough & error paths
         #expect(try box.open("plain_unencrypted_value") == "plain_unencrypted_value")
@@ -159,21 +158,21 @@ struct CryptoAndStoreTests {
         }
     }
 
-    // MARK: - SQLiteStore Go Compatibility & Migrations
+    // MARK: - SQLiteStore Schema Compatibility & Migrations
 
-    @Test("SQLiteStore opens Go 4-table quota.db losslessly, drops retired keys, and prunes events to 200")
-    func sqliteStoreGoCompatibility() async throws {
-        let dir = try makeTempDir(prefix: "gauge-go-db")
+    @Test("SQLiteStore opens existing 4-table quota.db losslessly, drops retired keys, and prunes events to 200")
+    func sqliteStoreSchemaCompatibility() async throws {
+        let dir = try makeTempDir(prefix: "gauge-compat-db")
         defer { try? FileManager.default.removeItem(at: dir) }
         let dbPath = dir.appendingPathComponent("quota.db").path
-        let key = makeTestKey(seed: "go-db-key")
+        let key = makeTestKey(seed: "compat-db-key")
         let box = SecretBox(key: key)
-        let sealedToken = try box.seal("1//0g_legacy_go_token")
+        let sealedToken = try box.seal("1//0g_persisted_token")
 
         let seriesJSON = #"[{"label":"5-hour","remaining":72.5,"total":100,"unit":"%","reset_at":"2026-12-06T12:00:00Z"}]"#
         let escapedSeries = seriesJSON.replacingOccurrences(of: "'", with: "''")
 
-        // Create Go-identical 4-table schema and seed data directly via sqlite3
+        // Create existing 4-table schema and seed data directly via sqlite3
         var seedSQL = """
             PRAGMA journal_mode=WAL;
             CREATE TABLE quota_snapshots (
@@ -236,7 +235,7 @@ struct CryptoAndStoreTests {
         #expect(runs[0].durationMS == 123)
 
         // 3. Retired keys deleted from both cache and SQLite, valid keys decrypted/preserved
-        #expect(await store.get("antigravity_refresh_token") == "1//0g_legacy_go_token")
+        #expect(await store.get("antigravity_refresh_token") == "1//0g_persisted_token")
         #expect(await store.get("app_icon") == "classic")
         let remainingKeys = await store.keys()
         #expect(remainingKeys == ["antigravity_refresh_token", "app_icon"])

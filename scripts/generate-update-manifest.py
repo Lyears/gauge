@@ -3,7 +3,7 @@
 
 Uses standard RFC 8032 Ed25519 via OpenSSL (`openssl pkeyutl -sign -rawin`)
 so CI requires zero external signing binaries and clients can verify with
-standard Ed25519 libraries (`ed25519-dalek` in Rust, `crypto/ed25519` in Go).
+standard Ed25519 libraries (`CryptoKit.Curve25519` in Swift, `ed25519-dalek` in Rust).
 """
 
 from __future__ import annotations

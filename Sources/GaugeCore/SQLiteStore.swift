@@ -76,7 +76,7 @@ private struct SQLiteStmt {
 }
 
 /// Embedded SQLite store with write-through in-memory caches and write deduplication.
-/// Schema and column semantics are 100% compatible with Go `internal/store/sqlite.go`.
+/// Embedded SQLite store with WAL mode, write-through caching, and AES-256-GCM secret protection.
 public actor SQLiteStore: QuotaStore {
     private static let retiredKeys = ["antigravity_tier", "antigravity_switch", "antigravity_switch_previous_token"]
     private static let retiredKeyPatterns = [#"antigravity\_switch\_token\_%"#]

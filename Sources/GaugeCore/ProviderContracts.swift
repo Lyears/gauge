@@ -75,7 +75,7 @@ public enum AntigravityConstants {
     public static func sessionAccountKey(provider: String) -> String { "\(provider)_session_account" }
 }
 
-/// JSON-compatible with Go's embedded `storedIdentity { model.Account; FP string }`.
+/// Flat JSON representation storing account identity fields alongside a credential fingerprint (`fp`).
 public struct StoredIdentity: Codable, Equatable, Sendable {
     public var account = QuotaAccount()
     public var fp = ""
