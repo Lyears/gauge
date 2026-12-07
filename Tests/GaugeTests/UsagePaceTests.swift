@@ -125,4 +125,37 @@ struct UsagePaceTests {
         #expect(minX >= 3 && maxX <= 40)
         #expect(minY >= 8 && maxY <= 36)
     }
+
+    @Test("Dial arc-over-icon menu bar template image renders unclipped 44x44 retina bitmap with monotonic fill")
+    func dialArcIconBounds() throws {
+        func metrics(_ choice: AppIconChoice, _ pct: Double) throws -> (solid: Int, minX: Int, maxX: Int, minY: Int, maxY: Int) {
+            let img = GaugeArtwork.trayArcIconTemplateImage(choice: choice, percent: pct)
+            #expect(img.isTemplate)
+            #expect(img.size == NSSize(width: 22, height: 22))
+            let rep = try #require(img.representations.first as? NSBitmapImageRep)
+            #expect(rep.pixelsWide == 44 && rep.pixelsHigh == 44)
+            var minX = 44, maxX = -1, minY = 44, maxY = -1, solid = 0
+            for y in 0..<44 {
+                for x in 0..<44 {
+                    let a = rep.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                    if a > 0.05 {
+                        minX = min(minX, x); maxX = max(maxX, x)
+                        minY = min(minY, y); maxY = max(maxY, y)
+                    }
+                    if a > 0.75 { solid += 1 }
+                }
+            }
+            return (solid, minX, maxX, minY, maxY)
+        }
+        for choice in [AppIconChoice.gauge, .classic] {
+            let m0 = try metrics(choice, 0), m25 = try metrics(choice, 25), m68 = try metrics(choice, 68), m100 = try metrics(choice, 100)
+            for m in [m0, m25, m68, m100] {
+                #expect(m.minX >= 1 && m.maxX <= 42)
+                #expect(m.minY >= 1 && m.maxY <= 42)
+            }
+            #expect(m100.solid > m68.solid)
+            #expect(m68.solid > m25.solid)
+            #expect(m25.solid > m0.solid)
+        }
+    }
 }

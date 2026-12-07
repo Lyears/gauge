@@ -33,29 +33,86 @@ public enum GaugeArtwork {
             ctx.saveGState()
             ctx.translateBy(x: 0, y: size.height)
             ctx.scaleBy(x: 1, y: -1)
-            func drawTrack(y: CGFloat, h: CGFloat, pct: Double) {
-                let rect = CGRect(x: 2, y: y, width: 18, height: h), r = min(2.0, h / 2)
-                let framePath = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: r, cornerHeight: r, transform: nil)
-                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.75).cgColor)
-                ctx.setLineWidth(1.0)
-                ctx.addPath(framePath)
-                ctx.strokePath()
-                let fillW = max(0, min(18, (CGFloat(max(0, min(100, pct))) / 100.0 * 18.0).rounded()))
-                if fillW >= 1 {
+            func drawCapsule(y: CGFloat, h: CGFloat, pct: Double) {
+                let rect = CGRect(x: 2.5, y: y, width: 17.0, height: h), r = h / 2.0
+                let track = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.26).cgColor)
+                ctx.addPath(track)
+                ctx.fillPath()
+                let clamped = max(0, min(100, pct))
+                let fillW = clamped <= 0.5 ? 0 : max(h, CGFloat(clamped / 100.0) * rect.width)
+                if fillW > 0 {
                     ctx.saveGState()
-                    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+                    ctx.addPath(track)
                     ctx.clip()
+                    let fillRect = CGRect(x: rect.minX, y: rect.minY, width: min(rect.width, fillW), height: h)
+                    let fr = min(r, fillRect.width / 2.0)
                     ctx.setFillColor(NSColor.black.cgColor)
-                    ctx.fill(CGRect(x: 2, y: y, width: fillW, height: h))
+                    ctx.addPath(CGPath(roundedRect: fillRect, cornerWidth: fr, cornerHeight: fr, transform: nil))
+                    ctx.fillPath()
                     ctx.restoreGState()
                 }
             }
             if let secondary {
-                drawTrack(y: 5.5, h: 6.0, pct: primary)
-                drawTrack(y: 13.5, h: 3.5, pct: secondary)
+                drawCapsule(y: 6.0, h: 5.0, pct: primary)
+                drawCapsule(y: 13.5, h: 2.8, pct: secondary)
             } else {
-                drawTrack(y: 7.5, h: 7.0, pct: primary)
+                drawCapsule(y: 8.2, h: 5.6, pct: primary)
             }
+            ctx.restoreGState()
+        }
+        let img = NSImage(size: size)
+        img.addRepresentation(rep)
+        img.isTemplate = true
+        return img
+    }
+    public static func trayArcIconTemplateImage(choice: AppIconChoice, percent: Double) -> NSImage {
+        let size = NSSize(width: 22, height: 22)
+        guard let rep = makeRetinaRep(size: size) else { return NSImage(size: size) }
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext {
+            ctx.saveGState()
+            ctx.setShouldAntialias(true)
+            ctx.setAllowsAntialiasing(true)
+
+            // 225° open-bottom canopy arc (y-up CG coords: 202.5° clockwise to -22.5°)
+            let deg = CGFloat.pi / 180.0
+            let center = CGPoint(x: 11.0, y: 10.2)
+            let radius: CGFloat = 9.0
+            let startA = 202.5 * deg
+            let sweep = 225.0 * deg
+            let endFull = startA - sweep
+
+            ctx.setLineWidth(2.15)
+            ctx.setLineCap(.round)
+            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.28).cgColor)
+            ctx.beginPath()
+            ctx.addArc(center: center, radius: radius, startAngle: startA, endAngle: endFull, clockwise: true)
+            ctx.strokePath()
+
+            let clamped = max(0, min(100, percent))
+            if clamped >= 1.0 {
+                let activeEnd = startA - CGFloat(clamped / 100.0) * sweep
+                ctx.setStrokeColor(NSColor.black.cgColor)
+                ctx.beginPath()
+                ctx.addArc(center: center, radius: radius, startAngle: startA, endAngle: activeEnd, clockwise: true)
+                ctx.strokePath()
+            } else {
+                let dx = center.x + radius * cos(startA)
+                let dy = center.y + radius * sin(startA)
+                ctx.setFillColor(NSColor.black.withAlphaComponent(0.65).cgColor)
+                ctx.fillEllipse(in: CGRect(x: dx - 1.05, y: dy - 1.05, width: 2.1, height: 2.1))
+            }
+
+            // Brand mark nestled cleanly beneath the progress arc (flip to y-down 22x22)
+            ctx.translateBy(x: 0, y: size.height)
+            ctx.scaleBy(x: 1, y: -1)
+            let isClassic = choice == .classic
+            let iconScale: CGFloat = isClassic ? 0.56 : 0.62
+            let iconOffsetY: CGFloat = isClassic ? 1.5 : 2.35
+            let inset = (22.0 - 22.0 * iconScale) / 2.0
+            ctx.translateBy(x: inset - (isClassic ? 0.25 : 0), y: inset + iconOffsetY)
+            ctx.scaleBy(x: iconScale, y: iconScale)
+            drawMark(choice: choice, in: ctx, monochrome: NSColor.black.cgColor)
             ctx.restoreGState()
         }
         let img = NSImage(size: size)

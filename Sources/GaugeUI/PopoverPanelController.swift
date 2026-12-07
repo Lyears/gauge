@@ -60,13 +60,13 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         guard force || key != lastStatusRenderKey else { return }
         lastStatusRenderKey = key
 
-        let monoFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        btn.title = ""
+        btn.attributedTitle = NSAttributedString()
+        btn.imagePosition = .imageOnly
         switch appState.menuBarStyle {
         case .icon:
             item.length = NSStatusItem.squareLength
             btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
-            btn.imagePosition = .imageOnly
-            btn.title = ""
         case .bars:
             item.length = NSStatusItem.squareLength
             if let summary {
@@ -74,18 +74,12 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
             } else {
                 btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
             }
-            btn.imagePosition = .imageOnly
-            btn.title = ""
         case .iconPercent:
-            btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
-            if let pInt {
-                item.length = NSStatusItem.variableLength
-                btn.imagePosition = .imageLeading
-                btn.attributedTitle = NSAttributedString(string: " \(pInt)%", attributes: [.font: monoFont])
+            item.length = NSStatusItem.squareLength
+            if let summary {
+                btn.image = GaugeArtwork.trayArcIconTemplateImage(choice: appState.iconChoice, percent: summary.primaryPercent)
             } else {
-                item.length = NSStatusItem.squareLength
-                btn.imagePosition = .imageOnly
-                btn.title = ""
+                btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
             }
         }
         if let summary, let pInt {

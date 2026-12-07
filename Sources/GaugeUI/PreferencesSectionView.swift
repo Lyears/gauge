@@ -104,7 +104,7 @@ struct PreferencesSectionView: View {
                 Text("Display").font(GaugeFont.sans(11.5, weight: .medium)).foregroundColor(p.muted)
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
-                    ForEach([(MenuBarStyle.icon, "Icon"), (.bars, "Bars"), (.iconPercent, "Icon + %")], id: \.0) { style, label in
+                    ForEach([(MenuBarStyle.icon, "Icon"), (.bars, "Bars"), (.iconPercent, "Dial")], id: \.0) { style, label in
                         let on = appState.menuBarStyle == style
                         Button { if !on { Task { await appState.setMenuBarStyle(style) } } } label: {
                             Text(label).font(GaugeFont.sans(11, weight: on ? .semibold : .medium)).foregroundColor(on ? p.text : p.faint)
