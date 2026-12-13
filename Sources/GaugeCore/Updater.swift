@@ -87,11 +87,10 @@ public actor UpdateManager {
     private var startupHandoff: HandoffPayload?
 
     public init(config: Config, proxy: ProxyResolver, onStatusChange: (@Sendable (UpdateStatus) -> Void)? = nil) {
-        let env = ProcessInfo.processInfo.environment
-        let envManifest = Self.nonEmpty(env["GAUGE_UPDATE_MANIFEST_URL"])
+        let envManifest = Self.debugTestEnv("GAUGE_UPDATE_MANIFEST_URL")
         self.allowLocalhost = envManifest != nil
         self.manifestURL = envManifest ?? "https://github.com/\(Self.defaultRepo)/releases/latest/download/latest.json"
-        let keyB64 = Self.nonEmpty(env["GAUGE_UPDATE_TEST_PUBKEY"]) ?? Self.updatePubKeyB64
+        let keyB64 = Self.debugTestEnv("GAUGE_UPDATE_TEST_PUBKEY") ?? Self.updatePubKeyB64
         self.pubKey = (try? CryptoHelper.decodeEd25519PublicKey(keyB64)) ?? (try! CryptoHelper.decodeEd25519PublicKey(Self.updatePubKeyB64))
         self.proxy = proxy
         self.cacheDir = config.cacheDir
@@ -99,7 +98,7 @@ public actor UpdateManager {
         self.onQuit = config.onQuit
         self.onStatusChange = onStatusChange
 
-        let rawVer = Self.nonEmpty(env["GAUGE_UPDATE_CURRENT_VERSION"]) ?? Self.nonEmpty(config.currentVersion) ?? ""
+        let rawVer = Self.debugTestEnv("GAUGE_UPDATE_CURRENT_VERSION") ?? Self.nonEmpty(config.currentVersion) ?? ""
         self.currentRaw = rawVer
         self.currentVer = Self.parseSemver(rawVer)
         (self.targetApp, self.selfUpdatable) = config.enableApply ? Self.detectSelfAppBundle() : ("", false)
@@ -450,7 +449,15 @@ public actor UpdateManager {
         return s
     }
 
-    private static let applyScript = #"""
+    static func debugTestEnv(_ key: String) -> String? {
+        #if DEBUG
+        return nonEmpty(ProcessInfo.processInfo.environment[key])
+        #else
+        return nil
+        #endif
+    }
+
+    static let applyScript = #"""
 #!/bin/sh
 set -eu
 OLD_PID="$1"
@@ -491,7 +498,14 @@ if ! /bin/mv "$NEW_TMP" "$TARGET_APP"; then
   /bin/rm -rf "$NEW_TMP"
   exit 1
 fi
-/bin/rm -rf "$OLD_TMP" "$STAGE_DIR" || true
-/usr/bin/open "$TARGET_APP"
+/bin/rm -rf "$OLD_TMP" || true
+if ! /usr/bin/open "$TARGET_APP"; then
+  rc=$?
+  echo "[updater] relaunch failed rc=$rc"
+  /bin/mkdir -p "${HOME}/Library/Logs" 2>/dev/null || true
+  /bin/cp "$STAGE_DIR/apply.log" "${HOME}/Library/Logs/gauge-updater.log" 2>/dev/null || true
+  exit "$rc"
+fi
+/bin/rm -rf "$STAGE_DIR" || true
 """#
 }

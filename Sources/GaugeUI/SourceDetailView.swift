@@ -111,13 +111,13 @@ struct SourceDetailView: View {
                 Circle().fill(dot).frame(width: 6, height: 6)
                 Text(multi ? SettingsHelper.titleOfProvider(run.provider, in: appState) : "Collector").font(GaugeFont.sans(11.5, weight: .medium)).foregroundColor(p.text)
                 Spacer(minLength: 4)
-                if autoCookie { Text("Auto-recovers").font(GaugeFont.mono(10.5)).foregroundColor(p.faint) }
+                if autoCookie { Text("Auto-recovers").font(GaugeFont.sans(10.5).monospacedDigit()).foregroundColor(p.faint) }
                 else if broken && activeTab != .config {
                     Button(fix) { router.route = .section(id: groupID, tab: .config) }
                         .buttonStyle(.plain).font(GaugeFont.sans(10.5, weight: .semibold)).foregroundColor(run.status == .unconfigured ? p.text : p.danger)
                         .padding(.horizontal, 8).padding(.vertical, 2).background(run.status == .unconfigured ? p.surface2 : p.danger.opacity(0.11)).clipShape(Capsule())
                 } else {
-                    Text(run.status == .running ? "Syncing" : (run.lastRun.map { GaugeFormat.settingsAgo($0, now: now) } ?? SettingsHelper.statusWord(run.status))).font(GaugeFont.mono(10.5)).foregroundColor(p.faint)
+                    Text(run.status == .running ? "Syncing" : (run.lastRun.map { GaugeFormat.settingsAgo($0, now: now) } ?? SettingsHelper.statusWord(run.status))).font(GaugeFont.sans(10.5).monospacedDigit()).foregroundColor(p.faint)
                 }
             }
             if let msg { Text(msg).font(GaugeFont.sans(11)).foregroundColor(p.muted).padding(.leading, 12) }

@@ -5,6 +5,8 @@ import SwiftUI
 struct PreferencesSectionView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var router: PopoverRouter
+    var updateCommitting: Bool = false
+    var onUpdateAction: () -> Void = {}
     @Environment(\.gaugePalette) private var p
 
     @ViewState private var proxyDraft = ""
@@ -238,10 +240,11 @@ struct PreferencesSectionView: View {
             }
             p.divider(inset: 0)
             Button { showPayload.toggle() } label: {
-                HStack {
+                HStack(spacing: 4) {
                     Text("Payload format")
                     Spacer()
-                    Text(showPayload ? "JSON ▴" : "JSON ▾")
+                    Text("JSON")
+                    Image(systemName: showPayload ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
                 .font(GaugeFont.sans(11, weight: .medium)).foregroundColor(p.faint)
             }
@@ -254,19 +257,47 @@ struct PreferencesSectionView: View {
     }
     private var aboutCard: some View {
         let upd = appState.updateStatus
+        let state: UpdateState = updateCommitting ? .installing : upd.state
+        let pct = max(0, min(99, upd.progress))
+        let subtitle: String = {
+            switch state {
+            case .downloading: return "Downloading v\(upd.latest) (\(pct)%)…"
+            case .verifying: return "Verifying v\(upd.latest)…"
+            case .readyToRestart: return "v\(upd.latest) ready to restart"
+            case .installing: return "Restarting into v\(upd.latest)…"
+            default: return upd.available ? "Release \(upd.latest) available" : "Up to date"
+            }
+        }()
+        let (btnTitle, btnKind, btnDisabled, isAction): (String, BentoBtnKind, Bool, Bool) = {
+            switch state {
+            case .downloading: return ("\(pct)%", .standard, true, true)
+            case .verifying: return ("Verifying…", .standard, true, true)
+            case .readyToRestart: return ("Restart", .primary, false, true)
+            case .installing: return ("Restarting…", .standard, true, true)
+            default:
+                if upd.available {
+                    return upd.canApply ? ("Update", .primary, false, true) : ("Release page", .standard, false, true)
+                }
+                return (checkingUpdate ? "Checking…" : "Check", .standard, checkingUpdate, false)
+            }
+        }()
         return BentoCard {
             HStack(spacing: 10) {
                 GaugeBrandMark(choice: appState.iconChoice, size: 18).frame(width: 26, height: 26).bentoSurface(p.surfaceSub, border: p.line, radius: 8)
-                p.rowLabel("Gauge", upd.available ? "Release \(upd.latest) available" : "Up to date")
+                p.rowLabel("Gauge", subtitle, singleLine: true)
                 Spacer(minLength: 4)
                 p.tag(upd.current.isEmpty ? "dev" : upd.current)
-                p.btn(checkingUpdate ? "Checking…" : "Check", disabled: checkingUpdate) {
-                    checkingUpdate = true
-                    Task {
-                        await appState.checkForUpdates()
-                        checkingUpdate = false
-                        let st = appState.updateStatus
-                        router.showToast(st.state == .error ? (st.error.isEmpty ? "Update check failed" : "Update check failed: \(GaugeFormat.friendlyError(st.error))") : (st.available ? "Release \(st.latest) available" : "Gauge is up to date"))
+                p.btn(btnTitle, btnKind, disabled: btnDisabled) {
+                    if isAction {
+                        onUpdateAction()
+                    } else {
+                        checkingUpdate = true
+                        Task {
+                            await appState.checkForUpdates()
+                            checkingUpdate = false
+                            let st = appState.updateStatus
+                            router.showToast(st.state == .error ? (st.error.isEmpty ? "Update check failed" : "Update check failed: \(GaugeFormat.friendlyError(st.error))") : (st.available ? "Release \(st.latest) available" : "Gauge is up to date"))
+                        }
                     }
                 }
             }

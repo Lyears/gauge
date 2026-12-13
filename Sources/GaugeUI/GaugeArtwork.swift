@@ -120,13 +120,13 @@ public enum GaugeArtwork {
         img.isTemplate = true
         return img
     }
-    fileprivate static func drawMark(choice: AppIconChoice, in ctx: CGContext, monochrome: CGColor?) {
+    fileprivate static func drawMark(choice: AppIconChoice, in ctx: CGContext, monochrome: CGColor?, gaugeInk: CGColor? = nil, gaugeDot: CGColor? = nil) {
         let deg = CGFloat.pi / 180.0
         ctx.setLineWidth(3.0)
         ctx.setLineJoin(.round)
         switch choice {
         case .gauge:
-            ctx.setStrokeColor(monochrome ?? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            ctx.setStrokeColor(monochrome ?? gaugeInk ?? CGColor(srgbRed: 0.106, green: 0.106, blue: 0.118, alpha: 1))
             ctx.setLineCap(.butt)
             ctx.beginPath()
             ctx.addArc(center: CGPoint(x: 11, y: 8), radius: 4.5, startAngle: -20 * deg, endAngle: 270 * deg, clockwise: false)
@@ -138,7 +138,7 @@ public enum GaugeArtwork {
             ctx.addArc(center: CGPoint(x: 11.5, y: 14.5), radius: 4, startAngle: 0, endAngle: 145 * deg, clockwise: false)
             ctx.strokePath()
             let dx = 11.0 + 4.5 * cos(-55 * deg), dy = 8.0 + 4.5 * sin(-55 * deg)
-            ctx.setFillColor(monochrome ?? CGColor(srgbRed: 1, green: 0.353, blue: 0.122, alpha: 1))
+            ctx.setFillColor(monochrome ?? gaugeDot ?? CGColor(srgbRed: 0.918, green: 0.325, blue: 0.153, alpha: 1))
             ctx.fillEllipse(in: CGRect(x: dx - 1.5, y: dy - 1.5, width: 3, height: 3))
         case .classic:
             let c = CGPoint(x: 11.5, y: 11.5), r: CGFloat = 6.0, blue = monochrome ?? CGColor(srgbRed: 0.259, green: 0.522, blue: 0.957, alpha: 1)
@@ -175,12 +175,33 @@ struct GaugeBrandMark: View {
                 cg.saveGState()
                 if choice == .gauge && !monochrome {
                     let r = w * 185.4 / 824.0
-                    cg.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: w), cornerWidth: r, cornerHeight: r, transform: nil))
-                    cg.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-                    cg.fillPath()
+                    let cardRect = CGRect(x: 0.5, y: 0.5, width: max(1, w - 1), height: max(1, w - 1))
+                    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: r, cornerHeight: r, transform: nil)
+                    cg.saveGState()
+                    cg.addPath(cardPath)
+                    cg.clip()
+                    let cs = CGColorSpaceCreateDeviceRGB()
+                    let plateColors = [
+                        CGColor(srgbRed: 0.965, green: 0.957, blue: 0.937, alpha: 1), // #F6F4EF
+                        CGColor(srgbRed: 0.918, green: 0.902, blue: 0.871, alpha: 1), // #EAE6DE
+                        CGColor(srgbRed: 0.855, green: 0.835, blue: 0.792, alpha: 1), // #DAD5CA
+                    ] as CFArray
+                    if let grad = CGGradient(colorsSpace: cs, colors: plateColors, locations: [0.0, 0.5, 1.0]) {
+                        let center = CGPoint(x: w * 0.28, y: w * 0.14)
+                        cg.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: w * 0.98, options: [.drawsAfterEndLocation])
+                    }
+                    cg.restoreGState()
+                    cg.addPath(cardPath)
+                    cg.setStrokeColor(CGColor(srgbRed: 0.078, green: 0.078, blue: 0.086, alpha: 0.14))
+                    cg.setLineWidth(1.0)
+                    cg.strokePath()
                     cg.translateBy(x: w * 0.14, y: w * 0.14)
                     cg.scaleBy(x: w * 0.72 / 22.0, y: w * 0.72 / 22.0)
-                    GaugeArtwork.drawMark(choice: .gauge, in: cg, monochrome: nil)
+                    GaugeArtwork.drawMark(
+                        choice: .gauge, in: cg, monochrome: nil,
+                        gaugeInk: CGColor(srgbRed: 0.106, green: 0.106, blue: 0.118, alpha: 1),
+                        gaugeDot: CGColor(srgbRed: 0.918, green: 0.325, blue: 0.153, alpha: 1)
+                    )
                 } else {
                     let off = monochrome ? w * 0.075 : 0, scale = (monochrome ? w * 0.85 : w) / 22.0
                     cg.translateBy(x: off, y: off)

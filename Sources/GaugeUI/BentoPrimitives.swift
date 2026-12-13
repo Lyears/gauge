@@ -62,9 +62,10 @@ extension GaugePalette {
     }
     func orderArrows(canUp: Bool, canDown: Bool, onMove: @escaping (Int) -> Void) -> some View {
         HStack(spacing: 3) {
-            ForEach([("↑", -1, !canUp), ("↓", 1, !canDown)], id: \.0) { sym, delta, off in
-                Button(sym) { onMove(delta) }.buttonStyle(.plain).font(GaugeFont.sans(11, weight: .semibold)).foregroundColor(text)
-                    .frame(width: 24, height: 24).bentoSurface(surfaceSub, border: lineStrong, radius: 6).disabled(off).opacity(off ? 0.28 : 1)
+            ForEach([("chevron.up", -1, !canUp), ("chevron.down", 1, !canDown)], id: \.0) { sym, delta, off in
+                Button { onMove(delta) } label: {
+                    Image(systemName: sym).font(.system(size: 9.5, weight: .semibold)).foregroundColor(text).frame(width: 24, height: 24)
+                }.buttonStyle(.plain).bentoSurface(surfaceSub, border: lineStrong, radius: 6).disabled(off).opacity(off ? 0.28 : 1)
             }
         }
     }
@@ -87,7 +88,11 @@ struct BentoCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: padded ? 10 : 0) { content() }
             .padding(.horizontal, padded ? 13 : 0).padding(.vertical, padded ? 12 : 0)
-            .frame(maxWidth: .infinity, alignment: .leading).bentoSurface(p.surface, border: p.line, radius: 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(p.surface)
+            .overlay(alignment: .top) { Rectangle().fill(p.rimTop).frame(height: 1) }
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(p.line, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 13))
             .shadow(color: .black.opacity(p.isDark ? 0.24 : 0.035), radius: 6, y: 2)
     }
 }

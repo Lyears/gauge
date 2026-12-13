@@ -84,7 +84,9 @@ struct SettingsView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var router: PopoverRouter
     let now: Date
+    let updateCommitting: Bool
     let onCycleTheme: () -> Void
+    let onUpdateAction: () -> Void
     @ViewState private var refreshingCurrent = false
     @ViewState private var reorderAccounts = false
     @Environment(\.gaugePalette) private var p
@@ -172,7 +174,7 @@ struct SettingsView: View {
     private var rootIndexView: some View {
         let groups = SettingsHelper.configuredGroups(in: appState)
         BentoSegmentedBar(items: [(.accounts, "Accounts", groups.count), (.preferences, "Preferences", nil)], selection: $router.rootTab)
-        if router.rootTab == .accounts { accountsTab(groups: groups) } else { PreferencesSectionView(appState: appState, router: router) }
+        if router.rootTab == .accounts { accountsTab(groups: groups) } else { PreferencesSectionView(appState: appState, router: router, updateCommitting: updateCommitting, onUpdateAction: onUpdateAction) }
     }
     @ViewBuilder
     private func accountsTab(groups: [LayoutGroup]) -> some View {
@@ -302,8 +304,9 @@ struct SettingsView: View {
                    (issue.status == .expiredAuth || issue.status == .error) ? .err : (issue.status == .warning ? .warn : .neutral))
         } else {
             let st = SettingsHelper.worstRun(for: providers, in: appState)?.status ?? .idle
-            if st == .ok { Circle().fill(p.ok).frame(width: 6, height: 6).padding(2.5).background(p.ok.opacity(0.14)).clipShape(Circle()).help("Live") }
-            else { p.pill(st == .warning ? "Low" : (st == .running ? "Syncing" : SettingsHelper.statusWord(st)), st == .warning ? .warn : (st == .running ? .ink : .neutral)) }
+            if st != .ok {
+                p.pill(st == .warning ? "Low" : (st == .running ? "Syncing" : SettingsHelper.statusWord(st)), st == .warning ? .warn : (st == .running ? .ink : .neutral))
+            }
         }
     }
 }

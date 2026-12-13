@@ -3,13 +3,14 @@ import Foundation
 import Security
 
 public enum GaugeCryptoError: Error, LocalizedError, Sendable {
-    case randomGenerationFailed(OSStatus), invalidCiphertext
+    case randomGenerationFailed(OSStatus), invalidCiphertext, truncatedKeyFile(String, Int)
     case invalidPublicKey(String), invalidSignature(String), invalidPEM(String), rsaSigningFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .randomGenerationFailed(let st): "random generation failed (\(st))"
         case .invalidCiphertext: "ciphertext is invalid or corrupted"
+        case .truncatedKeyFile(let path, let n): "read key \(path): expected at least 32 bytes, got \(n)"
         case .invalidPublicKey(let msg): "invalid public key: \(msg)"
         case .invalidSignature(let msg): "invalid signature: \(msg)"
         case .invalidPEM(let msg): "invalid PEM key: \(msg)"
@@ -20,13 +21,24 @@ public enum GaugeCryptoError: Error, LocalizedError, Sendable {
 
 public enum KeyStore {
     /// Resolves the 32-byte at-rest encryption key:
-    /// 1. GAUGE_SECRET_KEY (SHA-256)  2. Existing key file (>= 32 bytes)  3. Newly generated 32-byte key (0700/0600).
+    /// 1. GAUGE_SECRET_KEY (SHA-256)  2. Existing key file (>= 32 bytes)  3. Newly generated 32-byte key (0700/0600) only when file does not exist.
     public static func loadKey(at url: URL) throws -> SymmetricKey {
         if let env = ProcessInfo.processInfo.environment["GAUGE_SECRET_KEY"], !env.isEmpty {
             return SymmetricKey(data: Data(SHA256.hash(data: Data(env.utf8))))
         }
-        if let raw = try? Data(contentsOf: url), raw.count >= 32 {
+        do {
+            let raw = try Data(contentsOf: url)
+            guard raw.count >= 32 else { throw GaugeCryptoError.truncatedKeyFile(url.path, raw.count) }
             return SymmetricKey(data: raw.prefix(32))
+        } catch let err as GaugeCryptoError {
+            throw err
+        } catch {
+            let nsErr = error as NSError
+            let underlying = nsErr.userInfo[NSUnderlyingErrorKey] as? NSError
+            let isNotFound = (nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSFileReadNoSuchFileError)
+                || (nsErr.domain == NSPOSIXErrorDomain && nsErr.code == Int(ENOENT))
+                || (underlying?.domain == NSPOSIXErrorDomain && underlying?.code == Int(ENOENT))
+            guard isNotFound else { throw error }
         }
         let keyData = try CryptoHelper.randomBytes(count: 32)
         let fm = FileManager.default

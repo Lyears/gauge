@@ -80,7 +80,7 @@ public struct PopoverRootView: View {
         return ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 if router.isSettingsOpen {
-                    SettingsView(appState: appState, router: router, now: now, onCycleTheme: cycleTheme)
+                    SettingsView(appState: appState, router: router, now: now, updateCommitting: updateCommitting, onCycleTheme: cycleTheme, onUpdateAction: handleUpdatePillTap)
                 } else {
                     overviewHeader(p)
                     ScrollView(.vertical, showsIndicators: false) {
@@ -127,16 +127,20 @@ public struct PopoverRootView: View {
         let u = appState.updateStatus, state: UpdateState = updateCommitting ? .installing : u.state
         if u.available || [.downloading, .verifying, .readyToRestart, .installing].contains(state) {
             let pct = max(0, min(99, u.progress))
-            let info: (String, String) = state == .downloading ? ("↓ \(pct)%", "Downloading v\(u.latest) (\(pct)%)")
-                : (state == .verifying ? ("↓ 99%", "Verifying signature for v\(u.latest)…")
-                    : (state == .readyToRestart ? ("↻ \(u.latest)", "v\(u.latest) ready — click to restart cleanly")
-                        : (state == .installing ? ("restarting…", "Installing v\(u.latest) and restarting…")
-                            : ("↑ \(u.latest)", u.canApply ? "Update to v\(u.latest) — click to download & restart" : "v\(u.latest) available — click to open GitHub release"))))
+            let info: (String?, String, String) = state == .downloading ? ("arrow.down", "\(pct)%", "Downloading v\(u.latest) (\(pct)%)")
+                : (state == .verifying ? ("arrow.down", "99%", "Verifying signature for v\(u.latest)…")
+                    : (state == .readyToRestart ? ("arrow.clockwise", u.latest, "v\(u.latest) ready — click to restart cleanly")
+                        : (state == .installing ? (nil, "restarting…", "Installing v\(u.latest) and restarting…")
+                            : ("arrow.up", u.latest, u.canApply ? "Update to v\(u.latest) — click to download & restart" : "v\(u.latest) available — click to open GitHub release"))))
             Button(action: handleUpdatePillTap) {
-                Text(info.0).font(GaugeFont.sans(10, weight: .semibold).monospacedDigit()).foregroundColor(p.accent).padding(.horizontal, 6).frame(height: 18)
-                    .background(p.accent.opacity(state == .readyToRestart ? 0.20 : 0.13))
-                    .overlay(Capsule().strokeBorder(state == .readyToRestart ? p.accent.opacity(0.35) : .clear, lineWidth: 1)).clipShape(Capsule())
-            }.buttonStyle(.plain).disabled([.downloading, .verifying, .installing].contains(state)).help(info.1)
+                HStack(spacing: 3) {
+                    if let sym = info.0 { Image(systemName: sym).font(.system(size: 8.5, weight: .bold)) }
+                    Text(info.1).font(GaugeFont.sans(10, weight: .semibold).monospacedDigit())
+                }
+                .foregroundColor(p.accent).padding(.horizontal, 6.5).frame(height: 18)
+                .background(p.accent.opacity(state == .readyToRestart ? 0.20 : 0.13))
+                .overlay(Capsule().strokeBorder(state == .readyToRestart ? p.accent.opacity(0.35) : .clear, lineWidth: 1)).clipShape(Capsule())
+            }.buttonStyle(.plain).disabled([.downloading, .verifying, .installing].contains(state)).help(info.2)
         }
     }
 

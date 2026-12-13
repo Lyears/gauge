@@ -49,6 +49,21 @@ struct CryptoAndStoreTests {
             try KeyStore.loadKey(at: keyURL)
         }
         #expect(reloaded.withUnsafeBytes { Data($0) } == rawOnDisk)
+
+        // 4. Truncated or unreadable existing key path must fail without overwriting
+        let shortURL = dir.appendingPathComponent("short.key")
+        let shortOrig = Data("too-short".utf8)
+        try shortOrig.write(to: shortURL)
+        _ = await withEnvironment(["GAUGE_SECRET_KEY": nil]) {
+            #expect(throws: Error.self) { _ = try KeyStore.loadKey(at: shortURL) }
+        }
+        #expect(try Data(contentsOf: shortURL) == shortOrig)
+
+        let dirPath = dir.appendingPathComponent("dir-not-file", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirPath, withIntermediateDirectories: true)
+        _ = await withEnvironment(["GAUGE_SECRET_KEY": nil]) {
+            #expect(throws: Error.self) { _ = try KeyStore.loadKey(at: dirPath) }
+        }
     }
 
     // MARK: - SecretBox & Sensitive Key Boundary

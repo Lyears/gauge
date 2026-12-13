@@ -379,5 +379,13 @@ struct ProxyAndUpdaterTests {
         // Subsequent UpdateManager instance sees no file and returns nil
         let secondMgr = UpdateManager(config: .init(currentVersion: "1.1.0", dataDir: dir, cacheDir: dir.appendingPathComponent("cache"), enableApply: false), proxy: proxy)
         #expect(await secondMgr.takeStartupHandoff() == nil)
+
+        // Apply script retains STAGE_DIR and persists gauge-updater.log if relaunch fails
+        let script = UpdateManager.applyScript
+        #expect(script.contains(#"if ! /usr/bin/open "$TARGET_APP"; then"#))
+        #expect(script.contains(#"Library/Logs/gauge-updater.log"#))
+        let openIdx = try #require(script.range(of: #"/usr/bin/open "$TARGET_APP""#)?.lowerBound)
+        let rmStageIdx = try #require(script.range(of: #"/bin/rm -rf "$STAGE_DIR""#)?.lowerBound)
+        #expect(rmStageIdx > openIdx)
     }
 }

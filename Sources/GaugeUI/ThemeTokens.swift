@@ -6,7 +6,7 @@ import SwiftUI
 public typealias ViewState<Value> = SwiftUI.State<Value>
 
 public struct GaugePalette: Sendable {
-    public let bg, surface, surface2, surfaceSub, line, lineStrong: Color
+    public let bg, surface, surface2, surfaceSub, line, lineStrong, rimTop: Color
     public let text, muted, faint, accent, accent2, ok, warn, danger, track: Color
     public let isDark: Bool
     public let gemini = Color(hex: 0x2F6FEB), claude = Color(hex: 0xD97757)
@@ -14,14 +14,16 @@ public struct GaugePalette: Sendable {
 
     public static let light = GaugePalette(
         bg: Color(hex: 0xF7F7F4), surface: Color(hex: 0xFFFFFF), surface2: Color(hex: 0xF0F0EA),
-        surfaceSub: Color(hex: 0xF6F6F3), line: Color(hex: 0xE3E3DC), lineStrong: Color(hex: 0xD2D2C9),
+        surfaceSub: Color(hex: 0xF6F6F3), line: Color(hex: 0x121417, alpha: 0.08), lineStrong: Color(hex: 0x121417, alpha: 0.15),
+        rimTop: Color.white.opacity(0.65),
         text: Color(hex: 0x121417), muted: Color(hex: 0x313740), faint: Color(hex: 0x4E5560),
         accent: Color(hex: 0x2F6FEB), accent2: Color(hex: 0x6B4DF0), ok: Color(hex: 0x12805C),
         warn: Color(hex: 0xB06400), danger: Color(hex: 0xC8403A), track: Color(hex: 0xE9E9E2), isDark: false
     )
     public static let dark = GaugePalette(
         bg: Color(hex: 0x0B0C0E), surface: Color(hex: 0x141619), surface2: Color(hex: 0x1B1E23),
-        surfaceSub: Color(hex: 0x191C20), line: Color(hex: 0x262930), lineStrong: Color(hex: 0x33373F),
+        surfaceSub: Color(hex: 0x191C20), line: Color(hex: 0xFFFFFF, alpha: 0.08), lineStrong: Color(hex: 0xFFFFFF, alpha: 0.15),
+        rimTop: Color.white.opacity(0.06),
         text: Color(hex: 0xF2F3F5), muted: Color(hex: 0xD0D5DC), faint: Color(hex: 0xA6ACB5),
         accent: Color(hex: 0x6D97FF), accent2: Color(hex: 0x9B7BFF), ok: Color(hex: 0x41C996),
         warn: Color(hex: 0xE5A648), danger: Color(hex: 0xF0736A), track: Color(hex: 0x262A30), isDark: true
