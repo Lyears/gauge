@@ -10,6 +10,7 @@ struct PreferencesSectionView: View {
     @Environment(\.gaugePalette) private var p
 
     @ViewState private var proxyDraft = ""
+    @ViewState private var editingProxy = false
     @ViewState private var proxyFlag = ""
     @ViewState private var proxyFlagOK = true
     @ViewState private var editingWebhook = false
@@ -18,6 +19,9 @@ struct PreferencesSectionView: View {
     @ViewState private var showPayload = false
     @ViewState private var checkingUpdate = false
     @ViewState private var proxyDetectActive = false
+    @ViewState private var agyDeviceNameDraft = ""
+    @ViewState private var agyExtraHostsDraft = ""
+    @ViewState private var activeAgyFields: Set<String> = []
 
     private var generalFields: [SettingFieldState] { appState.settingsSections.first(where: { $0.id == "general" })?.fields ?? [] }
     private var webhookField: SettingFieldState? { generalFields.first(where: { $0.spec.key == "webhook_url" }) }
@@ -27,14 +31,20 @@ struct PreferencesSectionView: View {
         VStack(alignment: .leading, spacing: 10) {
             appearanceCard
             menuBarIconCard
+            agyUsageSyncCard.id("agy-usage")
             networkCard.id("network")
             webhookCard.id("webhook")
             aboutCard
         }
         .onAppear {
             proxyDraft = (proxyField?.configured == true) ? (proxyField?.value ?? "") : ""
+            syncAgyDrafts(from: appState.agySyncConfig)
             router.onCancelEditing = {
+                editingProxy = false
                 editingWebhook = false
+                activeAgyFields.removeAll()
+                proxyDraft = (proxyField?.configured == true) ? (proxyField?.value ?? "") : ""
+                syncAgyDrafts(from: appState.agySyncConfig)
                 router.isEditingInput = false
             }
         }
@@ -42,7 +52,23 @@ struct PreferencesSectionView: View {
             let target = (proxyField?.configured == true) ? (newVal ?? "") : ""
             if target != proxyDraft { proxyDraft = target }
         }
-        .onDisappear { saveProxy(proxyDraft); editingWebhook = false; router.isEditingInput = false }
+        .onChange(of: appState.agySyncConfig) { newCfg in
+            if !newCfg.enabled {
+                activeAgyFields.removeAll()
+                syncEditingFlag()
+            }
+            if activeAgyFields.isEmpty {
+                syncAgyDrafts(from: newCfg)
+            }
+        }
+        .onDisappear {
+            saveProxy(proxyDraft)
+            commitAgyTextDrafts(notifyInvalid: false)
+            editingProxy = false
+            editingWebhook = false
+            activeAgyFields.removeAll()
+            router.isEditingInput = false
+        }
     }
 
     private func cardHead<T: View>(_ title: String, @ViewBuilder trailing: () -> T) -> some View {
@@ -111,10 +137,284 @@ struct PreferencesSectionView: View {
                         Button { if !on { Task { await appState.setMenuBarStyle(style) } } } label: {
                             Text(label).font(GaugeFont.sans(11, weight: on ? .semibold : .medium)).foregroundColor(on ? p.text : p.faint)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(on ? p.surface : .clear).clipShape(RoundedRectangle(cornerRadius: 6))
-                        }.buttonStyle(.plain)
+                                .background(on ? p.surface : Color.black.opacity(0.001)).clipShape(RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).contentShape(Rectangle())
                     }
                 }.padding(2).bentoSurface(p.surfaceSub, border: p.line, radius: 8)
+            }
+        }
+    }
+
+    private var agyUsageSyncCard: some View {
+        let cfg = appState.agySyncConfig
+        let status = appState.agyUsage.status
+        let hasCloudError = !(status.cloudSyncError ?? "").isEmpty
+        let hasRemoteShard = appState.agyUsage.shards.contains { $0.sourceKind != .local }
+        let pillInfo: (String, PillStyleKind) = {
+            if !cfg.enabled { return ("Off", .neutral) }
+            if hasCloudError { return ("Error", .err) }
+            if !status.cloudSyncRelay.isEmpty || hasRemoteShard {
+                return ("Synced", .ok)
+            }
+            return ("Local", .accent)
+        }()
+        let cloudSubtitle: String = {
+            if status.isCleaningUpCloud || (appState.isTogglingAgyCloudSync && !cfg.cloudSyncEnabled) {
+                return "Cleaning up remote sync data…"
+            }
+            if !cfg.cloudSyncEnabled {
+                return "Off · turning off removes cloud shards"
+            }
+            if !status.cloudSyncBucket.isEmpty && !status.cloudSyncRelay.isEmpty {
+                return "Auto via \(status.cloudSyncRelay) · \(status.cloudSyncBucket)"
+            }
+            return "Auto via LAN gcloud or Google sign-in"
+        }()
+
+        return BentoCard(padded: true) {
+            cardHead("Antigravity Usage") { p.pill(pillInfo.0, pillInfo.1) }
+            HStack(spacing: 8) {
+                p.rowLabel("Track tokens & est. cost", "Scan local & remote Antigravity transcripts")
+                Spacer(minLength: 4)
+                Toggle("", isOn: Binding(
+                    get: { cfg.enabled },
+                    set: { enabled in
+                        var next = buildDraftAgyConfig()
+                        next.enabled = enabled
+                        if !enabled {
+                            activeAgyFields.removeAll()
+                            syncEditingFlag()
+                        }
+                        saveAgyConfig(next)
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(CarbonSwitchStyle())
+            }
+
+            if cfg.enabled {
+                VStack(alignment: .leading, spacing: 10) {
+                    p.divider(inset: 0)
+                    HStack(spacing: 10) {
+                        Text("This Mac name")
+                            .font(GaugeFont.sans(11.5, weight: .medium))
+                            .foregroundColor(p.muted)
+                            .fixedSize()
+                        TextField(AgySyncConfig.defaultDeviceName(), text: $agyDeviceNameDraft, onEditingChanged: { editing in
+                            setAgyFieldEditing("device", editing: editing)
+                        })
+                        .font(GaugeFont.sans(12))
+                        .bentoInput(p, height: 27, radius: 8, padX: 9)
+                        .onSubmit { commitAgyTextDrafts() }
+                    }
+
+                    p.divider(inset: 0)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("REMOTE SSH TERMINALS")
+                            .font(GaugeFont.sans(10, weight: .semibold))
+                            .tracking(0.6)
+                            .foregroundColor(p.faint)
+                        HStack(spacing: 8) {
+                            Text("Auto-discover IDE SSH hosts")
+                                .font(GaugeFont.sans(12, weight: .medium))
+                                .foregroundColor(p.text)
+                            Spacer(minLength: 4)
+                            Toggle("", isOn: Binding(
+                                get: { cfg.autoDiscoverSSH },
+                                set: { on in
+                                    var next = buildDraftAgyConfig()
+                                    next.autoDiscoverSSH = on
+                                    saveAgyConfig(next)
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(CarbonSwitchStyle())
+                        }
+
+                        if cfg.autoDiscoverSSH && !status.discoveredSSHHosts.isEmpty {
+                            WrapChipsLayout(spacing: 5, lineSpacing: 5) {
+                                ForEach(status.discoveredSSHHosts, id: \.self) { host in
+                                    sshHostChip(host: host, cfg: cfg, status: status)
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Extra SSH hosts")
+                                .font(GaugeFont.sans(11, weight: .medium))
+                                .foregroundColor(p.muted)
+                            TextField("e.g. tokyo-vps, dev-box", text: $agyExtraHostsDraft, onEditingChanged: { editing in
+                                setAgyFieldEditing("extraSSH", editing: editing)
+                            })
+                            .font(GaugeFont.sans(12))
+                            .bentoInput(p, height: 27, radius: 8, padX: 9)
+                            .onSubmit { commitAgyTextDrafts() }
+                        }
+                    }
+
+                    p.divider(inset: 0)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("CLOUD SYNC")
+                            .font(GaugeFont.sans(10, weight: .semibold))
+                            .tracking(0.6)
+                            .foregroundColor(p.faint)
+
+                        HStack(spacing: 8) {
+                            p.rowLabel("Cloud sync (GCS)", cloudSubtitle)
+                            Spacer(minLength: 4)
+                            Toggle("", isOn: Binding(
+                                get: { cfg.cloudSyncEnabled },
+                                set: { on in toggleAgyCloudSync(on) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(CarbonSwitchStyle())
+                            .disabled(appState.isTogglingAgyCloudSync || status.isCleaningUpCloud)
+                        }
+
+                        if cfg.cloudSyncEnabled && status.needsCloudSignIn && !appState.isTogglingAgyCloudSync && !status.isCleaningUpCloud {
+                            let signingIn: Bool = {
+                                if case .waiting = appState.oauthState { return true }
+                                return false
+                            }()
+                            HStack(spacing: 8) {
+                                Text("No gcloud host found on LAN")
+                                    .font(GaugeFont.sans(11))
+                                    .foregroundColor(p.muted)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                p.btn(signingIn ? "Signing in…" : "Sign in", .standard, disabled: signingIn) {
+                                    Task { await appState.startGoogleOAuth(slot: 1) }
+                                }
+                            }
+                        }
+
+                        if let err = status.cloudSyncError, !err.isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(GaugeFormat.friendlyError(err))
+                                    .font(GaugeFont.sans(11))
+                                    .lineLimit(2)
+                            }
+                            .foregroundColor(p.danger)
+                        }
+                    }
+                }
+                .onDisappear {
+                    activeAgyFields.removeAll()
+                    syncEditingFlag()
+                }
+            }
+        }
+    }
+
+    private func sshHostChip(host: String, cfg: AgySyncConfig, status: AgySyncStatus) -> some View {
+        let isDisabled = cfg.disabledSSHHosts.contains(host)
+        let sshErr = status.sshErrors[host]
+        let hasCached = appState.agyUsage.shards.contains {
+            $0.sourceKind == .ssh && ($0.deviceName == host || $0.deviceId == AgyUsageShard.sanitizeDeviceId("ssh-\(host)"))
+        }
+        let dotColor: Color = isDisabled
+            ? p.faint.opacity(0.42)
+            : (sshErr != nil ? p.warn : (hasCached ? p.ok : p.accent))
+        let tip: String = {
+            if isDisabled { return "\(host) (disabled) — click to enable" }
+            if let sshErr { return "\(host) · \(sshErr) — click to disable" }
+            if hasCached { return "\(host) · connected — click to disable" }
+            return "\(host) · discovered — click to disable"
+        }()
+
+        return Button {
+            var next = buildDraftAgyConfig()
+            if next.disabledSSHHosts.contains(host) {
+                next.disabledSSHHosts.removeAll { $0 == host }
+            } else {
+                next.disabledSSHHosts.append(host)
+            }
+            saveAgyConfig(next)
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                Text(host)
+                    .font(GaugeFont.mono(11, weight: isDisabled ? .regular : .medium))
+                    .foregroundColor(isDisabled ? p.faint : p.text)
+                    .strikethrough(isDisabled, color: p.faint)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .bentoSurface(p.surfaceSub, border: isDisabled ? p.line : p.lineStrong, radius: 7)
+            .opacity(isDisabled ? 0.7 : 1)
+        }
+        .buttonStyle(.plain)
+        .help(tip)
+    }
+
+    private func syncAgyDrafts(from cfg: AgySyncConfig) {
+        agyDeviceNameDraft = cfg.deviceName
+        agyExtraHostsDraft = cfg.extraSSHHosts.joined(separator: ", ")
+    }
+
+    private func syncEditingFlag() {
+        router.isEditingInput = editingProxy || editingWebhook || !activeAgyFields.isEmpty
+    }
+
+    private func setAgyFieldEditing(_ field: String, editing: Bool) {
+        if editing {
+            activeAgyFields.insert(field)
+        } else {
+            activeAgyFields.remove(field)
+            commitAgyTextDrafts()
+        }
+        syncEditingFlag()
+    }
+
+    private func parsedExtraSSHHostsDraft() -> [String] {
+        agyExtraHostsDraft
+            .split(whereSeparator: { $0 == "," || $0 == "\n" || $0 == " " })
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func buildDraftAgyConfig() -> AgySyncConfig {
+        var cfg = appState.agySyncConfig
+        cfg.deviceName = agyDeviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        cfg.extraSSHHosts = parsedExtraSSHHostsDraft()
+        return cfg.normalized()
+    }
+
+    private func commitAgyTextDrafts(notifyInvalid: Bool = true) {
+        let invalidHosts = parsedExtraSSHHostsDraft().filter { !AgySSHScanner.isValidSSHHost($0) }
+        let next = buildDraftAgyConfig()
+        if notifyInvalid, !invalidHosts.isEmpty {
+            let sample = invalidHosts.prefix(2).joined(separator: ", ")
+            router.showToast("Ignored invalid SSH \(invalidHosts.count == 1 ? "host" : "hosts"): \(sample)")
+            agyExtraHostsDraft = next.extraSSHHosts.joined(separator: ", ")
+        }
+        guard next != appState.agySyncConfig.normalized() else { return }
+        saveAgyConfig(next)
+    }
+
+    private func saveAgyConfig(_ config: AgySyncConfig) {
+        Task {
+            do {
+                try await appState.saveAgySyncConfig(config)
+            } catch {
+                router.showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    private func toggleAgyCloudSync(_ enabled: Bool) {
+        guard !appState.isTogglingAgyCloudSync else { return }
+        let draft = buildDraftAgyConfig()
+        Task {
+            let message = await appState.setAgyCloudSyncEnabled(enabled, baseConfig: draft)
+            if !message.isEmpty {
+                router.showToast(message)
             }
         }
     }
@@ -130,7 +430,8 @@ struct PreferencesSectionView: View {
                 if !proxyFlag.isEmpty { Text(proxyFlag).font(GaugeFont.sans(10.5, weight: .medium)).foregroundColor(proxyFlagOK ? p.ok : p.danger) }
             }
             TextField("http://127.0.0.1:7890", text: $proxyDraft, onEditingChanged: { editing in
-                router.isEditingInput = editing
+                editingProxy = editing
+                syncEditingFlag()
                 if !editing { saveProxy(proxyDraft) }
             })
             .font(GaugeFont.sans(12)).bentoInput(p).onSubmit { saveProxy(proxyDraft) }
@@ -217,7 +518,7 @@ struct PreferencesSectionView: View {
                     onEdit: { on in
                         if on { webhookDraft = "" }
                         editingWebhook = on
-                        router.isEditingInput = on
+                        syncEditingFlag()
                     },
                     onSave: {
                         let trimmed = webhookDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,13 +530,15 @@ struct PreferencesSectionView: View {
                             do {
                                 try await appState.saveSetting(key: "webhook_url", value: trimmed)
                                 editingWebhook = false
-                                router.isEditingInput = false
+                                syncEditingFlag()
                                 router.showToast("Saved")
                             } catch { router.showToast(error.localizedDescription) }
                         }
                     },
-                    onRequestRemove: { confirmClearWebhook = true; editingWebhook = false; router.isEditingInput = false },
-                    onFocusChange: { router.isEditingInput = $0 || editingWebhook }
+                    onRequestRemove: { confirmClearWebhook = true; editingWebhook = false; syncEditingFlag() },
+                    onFocusChange: { focused in
+                        if focused { router.isEditingInput = true } else { syncEditingFlag() }
+                    }
                 )
             }
             p.divider(inset: 0)
@@ -302,6 +605,53 @@ struct PreferencesSectionView: View {
                 }
             }
             .bentoRowPad()
+        }
+    }
+}
+
+private struct WrapChipsLayout: Layout {
+    var spacing: CGFloat = 5
+    var lineSpacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineH: CGFloat = 0
+        var maxLineW: CGFloat = 0
+
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            let w = min(sz.width, maxW)
+            if x > 0 && x + w > maxW {
+                maxLineW = max(maxLineW, x - spacing)
+                x = 0
+                y += lineH + lineSpacing
+                lineH = 0
+            }
+            x += w + spacing
+            lineH = max(lineH, sz.height)
+        }
+        maxLineW = max(maxLineW, max(0, x - spacing))
+        return CGSize(width: proposal.width ?? maxLineW, height: y + lineH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineH: CGFloat = 0
+
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            let clampedW = min(sz.width, bounds.width)
+            if x > bounds.minX && x + clampedW > bounds.maxX {
+                x = bounds.minX
+                y += lineH + lineSpacing
+                lineH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: clampedW, height: sz.height))
+            x += clampedW + spacing
+            lineH = max(lineH, sz.height)
         }
     }
 }

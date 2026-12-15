@@ -149,9 +149,17 @@ struct HeaderIconButton: View {
                 .foregroundColor(spinning ? (accentColor ?? p.accent) : (hovered ? p.text : p.muted))
                 .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
                 .animation(spinning && !reduceMotion ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: spinning)
-                .frame(width: 26, height: 26).background(hovered ? p.surface2 : .clear).clipShape(RoundedRectangle(cornerRadius: 7))
+                .frame(width: 26, height: 26).background(hovered ? p.surface2 : Color.black.opacity(0.001)).clipShape(RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(helpText).onHover { hovered = $0 }
+        .buttonStyle(.plain).contentShape(Rectangle()).noFocusRing().help(helpText).onHover { hovered = $0 }
+    }
+}
+
+private extension View {
+    @ViewBuilder func noFocusRing() -> some View {
+        if #available(macOS 14.0, *) { self.focusEffectDisabled() }
+        else { self }
     }
 }
 struct SecretEditorBlock: View {

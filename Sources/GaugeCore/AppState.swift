@@ -7,6 +7,8 @@ public final class AppState: ObservableObject {
     private static let themeDefaultsKey = "gauge.app.theme"
 
     @Published public private(set) var overview = OverviewSnapshot()
+    @Published public private(set) var agyUsage = AgyUsageSnapshot()
+    @Published public private(set) var agySyncConfig = AgySyncConfig()
     @Published public private(set) var settingsSections: [SettingSectionState] = []
     @Published public private(set) var updateStatus = UpdateStatus()
     @Published public private(set) var proxyConfig = ProxyConfig()
@@ -14,6 +16,7 @@ public final class AppState: ObservableObject {
     @Published public private(set) var oauthState: OAuthFlowState = .idle
     @Published public private(set) var isTestingProxy = false
     @Published public private(set) var isRefreshingAll = false
+    @Published public private(set) var isTogglingAgyCloudSync = false
     @Published public private(set) var theme: AppTheme
     @Published public private(set) var iconChoice: AppIconChoice = .gauge
     @Published public private(set) var menuBarStyle: MenuBarStyle = .iconPercent
@@ -29,19 +32,29 @@ public final class AppState: ObservableObject {
     public let engine: QuotaEngine
     public let oauth: OAuthBroker
     public let updater: UpdateManager?
+    public let agyUsageTracker: AgyUsageTracker?
 
     private var avatarMemoryCache: [String: Data] = [:]
     private var avatarLoadingKeys: Set<String> = []
     private var avatarFailedAt: [String: Date] = [:]
     private let alertTracker = QuotaAlertTracker()
+    private var agyConfigSaveTask: Task<Void, Never>?
     private var started = false
 
-    public init(store: any QuotaStore, deps: ProviderDeps, engine: QuotaEngine, oauth: OAuthBroker, updater: UpdateManager? = nil) {
+    public init(
+        store: any QuotaStore,
+        deps: ProviderDeps,
+        engine: QuotaEngine,
+        oauth: OAuthBroker,
+        updater: UpdateManager? = nil,
+        agyUsage: AgyUsageTracker? = nil
+    ) {
         self.store = store
         self.deps = deps
         self.engine = engine
         self.oauth = oauth
         self.updater = updater
+        self.agyUsageTracker = agyUsage
         self.theme = UserDefaults.standard.string(forKey: Self.themeDefaultsKey).flatMap(AppTheme.init) ?? .system
     }
 
@@ -72,7 +85,13 @@ public final class AppState: ObservableObject {
             }
         }
         await oauth.setOnStateChange { [weak self] state in
-            Task { @MainActor [weak self] in self?.oauthState = state }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.oauthState = state
+                if case .succeeded = state, self.agySyncConfig.enabled && self.agySyncConfig.cloudSyncEnabled {
+                    Task { await self.refreshAgyUsage(includeRemote: true) }
+                }
+            }
         }
         if let updater {
             updateStatus = await updater.currentStatus()
@@ -81,11 +100,19 @@ public final class AppState: ObservableObject {
             }
             await updater.start()
         }
+        if let agyUsageTracker {
+            agyUsage = await agyUsageTracker.currentSnapshot()
+            await agyUsageTracker.setOnChange { [weak self] snap in
+                Task { @MainActor [weak self] in self?.agyUsage = snap }
+            }
+            await agyUsageTracker.start()
+        }
         await engine.start()
     }
 
     nonisolated public func shutdown() async {
         await engine.stop()
+        await agyUsageTracker?.stop()
         await oauth.cancel()
         await updater?.stop()
         await store.close()
@@ -102,7 +129,86 @@ public final class AppState: ObservableObject {
 
     public func setPopoverVisible(_ visible: Bool) {
         isPopoverVisible = visible
-        if visible { Task { await engine.refreshStale() } }
+        if visible {
+            Task { await engine.refreshStale() }
+            if let agyUsageTracker {
+                Task { await agyUsageTracker.refreshIfStale() }
+            }
+        }
+    }
+
+    // MARK: - Antigravity Multi-Terminal Token Usage
+
+    public func refreshAgyUsage(includeRemote: Bool = true) async {
+        guard let agyUsageTracker else { return }
+        agyUsage = await agyUsageTracker.refresh(includeRemote: includeRemote, force: true)
+    }
+
+    private func persistAgySyncConfigOptimistically(_ next: AgySyncConfig) async throws {
+        let prev = agySyncConfig
+        let clean = next.normalized()
+        agySyncConfig = clean
+        let prior = agyConfigSaveTask
+        let writeTask = Task<Error?, Never> { [store] in
+            _ = await prior?.value
+            do {
+                try await clean.save(to: store)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        agyConfigSaveTask = Task { _ = await writeTask.value }
+        if let err = await writeTask.value {
+            if agySyncConfig == clean { agySyncConfig = prev }
+            throw err
+        }
+    }
+
+    public func saveAgySyncConfig(_ config: AgySyncConfig, refreshNow: Bool = true) async throws {
+        let wasCloudEnabled = agySyncConfig.cloudSyncEnabled
+        let clean = config.normalized()
+        try await persistAgySyncConfigOptimistically(clean)
+        if let agyUsageTracker {
+            if wasCloudEnabled && !clean.cloudSyncEnabled {
+                Task { _ = await agyUsageTracker.disableCloudSyncAndCleanup() }
+            } else if refreshNow {
+                Task { _ = await agyUsageTracker.refresh(includeRemote: true, force: true) }
+            }
+        }
+    }
+
+    /// Toggles zero-config GCS cloud sync; turning off immediately deletes this Mac's & managed SSH remote shards
+    /// (and removes the bucket if empty) and returns a concise toast message.
+    /// Pass `baseConfig` to merge unsaved UI drafts in a single SQLite write.
+    public func setAgyCloudSyncEnabled(_ enabled: Bool, baseConfig: AgySyncConfig? = nil) async -> String {
+        guard !isTogglingAgyCloudSync else { return "" }
+        isTogglingAgyCloudSync = true
+        defer { isTogglingAgyCloudSync = false }
+
+        var next = (baseConfig ?? agySyncConfig).normalized()
+        next.cloudSyncEnabled = enabled
+        do {
+            try await persistAgySyncConfigOptimistically(next)
+        } catch {
+            errorMessage = error.localizedDescription
+            return error.localizedDescription
+        }
+        guard let agyUsageTracker else { return enabled ? "Cloud sync on" : "Cloud sync off" }
+        if !enabled {
+            let res = await agyUsageTracker.disableCloudSyncAndCleanup()
+            agyUsage = await agyUsageTracker.currentSnapshot()
+            return res.message
+        }
+        agyUsage = await agyUsageTracker.refresh(includeRemote: true, force: true)
+        if let err = agyUsage.status.cloudSyncError, !err.isEmpty {
+            return err
+        }
+        return agyUsage.status.cloudSyncStatus.isEmpty ? "Cloud sync on" : agyUsage.status.cloudSyncStatus
+    }
+
+    public func setPreviewAgyUsage(_ snapshot: AgyUsageSnapshot) {
+        agyUsage = snapshot
     }
 
     public func saveSetting(key: String, value: String) async throws {
@@ -279,5 +385,6 @@ public final class AppState: ObservableObject {
         }
         menuBarStyle = MenuBarStyle.normalized(snapshot[MenuBarStyle.settingKey])
         usageNotificationsEnabled = (snapshot[QuotaAlertTracker.settingKey]?.lowercased() ?? "on") != "off"
+        agySyncConfig = AgySyncConfig.from(snapshot: snapshot)
     }
 }

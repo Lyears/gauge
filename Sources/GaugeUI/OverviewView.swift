@@ -153,8 +153,13 @@ public struct PopoverRootView: View {
         guard !manualRefreshing else { return }
         manualRefreshing = true
         let start = ContinuousClock.now
+        let syncAgy = appState.agySyncConfig.enabled
         Task {
-            let runs = await appState.engine.refreshAll(manual: true), elapsed = ContinuousClock.now - start
+            async let runsTask = appState.engine.refreshAll(manual: true)
+            async let agyTask: Void = syncAgy ? appState.refreshAgyUsage(includeRemote: true) : ()
+            let runs = await runsTask
+            await agyTask
+            let elapsed = ContinuousClock.now - start
             if elapsed < .milliseconds(800) { try? await Task.sleep(for: .milliseconds(800) - elapsed) }
             manualRefreshing = false
             router.showToast(GaugeFormat.refreshSummaryToast(runs: runs, browserCookiesOn: browserCookiesEnabled(in: appState)))
@@ -198,6 +203,8 @@ private struct OverviewContentView: View {
             let cards = g.items.filter { !$0.hidden }.compactMap { it in quotas.first(where: { $0.provider == it.provider && $0.metric == it.metric }).map { (it, $0) } }
             return cards.isEmpty ? nil : (g, cards)
         }
+        let showAgyUsage = appState.agySyncConfig.enabled
+            && (!appState.agyUsage.shards.isEmpty || appState.agyUsage.summary(for: .month, now: now).calls > 0)
         VStack(alignment: .leading, spacing: 0) {
             if !groups.isEmpty {
                 ForEach(Array(groups.enumerated()), id: \.element.0.id) { idx, entry in
@@ -207,6 +214,12 @@ private struct OverviewContentView: View {
             } else if !quotas.isEmpty {
                 Text("Every card is hidden. Turn some on in Settings.").font(GaugeFont.sans(12)).foregroundColor(p.muted).padding(.horizontal, 14).padding(.vertical, 10)
             } else { StartupSetupView(appState: appState, router: router) }
+
+            if showAgyUsage {
+                let hourStart = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
+                AgyUsageCardView(usage: appState.agyUsage, hourStart: hourStart)
+                    .padding(.init(top: 8, leading: 6, bottom: 4, trailing: 6))
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

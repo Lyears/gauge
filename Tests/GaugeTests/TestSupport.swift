@@ -286,6 +286,15 @@ struct LoopbackRequest: Sendable {
     let target: String
     let headers: [String: String]
     let rawFirstLine: String
+    let body: Data
+
+    init(method: String, target: String, headers: [String: String], rawFirstLine: String, body: Data = Data()) {
+        self.method = method
+        self.target = target
+        self.headers = headers
+        self.rawFirstLine = rawFirstLine
+        self.body = body
+    }
 }
 
 struct LoopbackResponse: Sendable {
@@ -357,36 +366,56 @@ final class LoopbackHTTPServer: @unchecked Sendable {
 
     private func handle(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, _, _ in
-            guard let self, let data, !data.isEmpty, let text = String(data: data, encoding: .utf8) else {
-                conn.cancel()
-                return
-            }
-            let lines = text.components(separatedBy: "\r\n")
-            let first = lines.first ?? ""
-            let parts = first.split(separator: " ")
-            let method = parts.count > 0 ? String(parts[0]) : ""
-            let target = parts.count > 1 ? String(parts[1]) : ""
-            var headers: [String: String] = [:]
-            for line in lines.dropFirst() {
-                if line.isEmpty { break }
-                if let colon = line.firstIndex(of: ":") {
-                    let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-                    let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                    headers[k] = v
+        receiveMore(conn, buffer: Data())
+    }
+
+    private func receiveMore(_ conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] chunk, _, isComplete, _ in
+            guard let self else { conn.cancel(); return }
+            var acc = buffer
+            if let chunk { acc.append(chunk) }
+            let sep = Data("\r\n\r\n".utf8)
+            if let headerEnd = acc.range(of: sep) {
+                let headerText = String(decoding: acc[..<headerEnd.lowerBound], as: UTF8.self)
+                let bodyStart = headerEnd.upperBound
+                let lines = headerText.components(separatedBy: "\r\n")
+                let first = lines.first ?? ""
+                let parts = first.split(separator: " ")
+                let method = parts.count > 0 ? String(parts[0]) : ""
+                let target = parts.count > 1 ? String(parts[1]) : ""
+                var headers: [String: String] = [:]
+                for line in lines.dropFirst() where !line.isEmpty {
+                    if let colon = line.firstIndex(of: ":") {
+                        let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                        let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                        headers[k] = v
+                    }
+                }
+                let expectedLength = Int(headers["content-length"] ?? "0") ?? 0
+                let currentBodyLen = acc.count - bodyStart
+                if currentBodyLen >= expectedLength || isComplete {
+                    let body = expectedLength > 0
+                        ? Data(acc[bodyStart..<min(acc.count, bodyStart + expectedLength)])
+                        : Data()
+                    let req = LoopbackRequest(method: method, target: target, headers: headers, rawFirstLine: first, body: body)
+                    self.lock.withLock { self.recorded.append(req) }
+                    let resp = self.handler(req)
+                    var raw = "HTTP/1.1 \(resp.statusLine)\r\n"
+                    for (k, v) in resp.headers {
+                        raw += "\(k): \(v)\r\n"
+                    }
+                    raw += "Content-Length: \(resp.body.count)\r\nConnection: close\r\n\r\n"
+                    var bytes = Data(raw.utf8)
+                    bytes.append(resp.body)
+                    conn.send(content: bytes, completion: .contentProcessed { _ in conn.cancel() })
+                    return
                 }
             }
-            let req = LoopbackRequest(method: method, target: target, headers: headers, rawFirstLine: first)
-            self.lock.withLock { self.recorded.append(req) }
-            let resp = self.handler(req)
-            var raw = "HTTP/1.1 \(resp.statusLine)\r\n"
-            for (k, v) in resp.headers {
-                raw += "\(k): \(v)\r\n"
+            if isComplete {
+                conn.cancel()
+            } else {
+                self.receiveMore(conn, buffer: acc)
             }
-            raw += "Content-Length: \(resp.body.count)\r\nConnection: close\r\n\r\n"
-            var bytes = Data(raw.utf8)
-            bytes.append(resp.body)
-            conn.send(content: bytes, completion: .contentProcessed { _ in conn.cancel() })
         }
     }
 }

@@ -132,8 +132,23 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         appState.setPopoverVisible(true)
         hostingController.view.layoutSubtreeIfNeeded()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        let popWindow = popover.contentViewController?.view.window
+        popWindow?.makeKey()
         NSApplication.shared.activate(ignoringOtherApps: true)
+        clearInitialFocus(in: popWindow)
+    }
+
+    public func popoverDidShow(_ notification: Notification) {
+        clearInitialFocus(in: popover.contentViewController?.view.window)
+    }
+
+    private func clearInitialFocus(in window: NSWindow?) {
+        guard !router.isEditingInput else { return }
+        window?.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, !self.router.isEditingInput else { return }
+            window?.makeFirstResponder(nil)
+        }
     }
 
     public func hidePopover() {
@@ -158,8 +173,8 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         appState.isPopoverVisible = true
         let shots: [(String, AppTheme, Bool, String?, CGFloat)] = [
-            ("overview-light.png", .light, false, nil, 710), ("overview-dark.png", .dark, false, nil, 710),
-            ("settings-dark.png", .dark, true, nil, 620), ("settings-light.png", .light, true, "general", 760),
+            ("overview-light.png", .light, false, nil, 892), ("overview-dark.png", .dark, false, nil, 892),
+            ("settings-dark.png", .dark, true, nil, 620), ("settings-light.png", .light, true, "general", 950),
             ("detail-dark.png", .dark, true, "google/connection", 760),
         ]
         for (name, theme, settings, route, height) in shots {
