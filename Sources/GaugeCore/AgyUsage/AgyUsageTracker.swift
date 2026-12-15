@@ -540,7 +540,7 @@ public actor AgyUsageTracker {
     }
 
     private static func shardDigest(_ shard: AgyUsageShard) -> String {
-        var acc = ""
+        var acc = "I:\(shard.deviceIcon ?? "");"
         func appendBuckets(_ buckets: [String: [String: AgyTokenCounts]], tag: String) {
             acc += tag
             for key in buckets.keys.sorted() {

@@ -232,11 +232,18 @@ struct AgyUsageTests {
         #expect(today.dailySeries[10].isToday == true)
         #expect(today.dailySeries[6].tokens == 8_300_000) // Mac (6.3M) + dev-linux (2.0M)
         #expect(today.dailySeries[6].detailLabel == "06:00–07:00")
-        // Terminals include Mac (online), dev-linux (online), tokyo-linux (offline >24h), offline-box (ssh error)
+        // Terminals include Mac (online), dev-linux (online), tokyo-linux (cloud synced, online even when hourStart precedes updatedAt or >24h idle), offline-box (ssh error)
         #expect(today.terminals.count == 4)
         #expect(today.terminals[0].deviceId == "mac")
-        #expect(today.terminals.first(where: { $0.deviceId == "tokyo-linux" })?.online == false)
+        #expect(today.terminals.first(where: { $0.deviceId == "tokyo-linux" })?.online == true)
         #expect(today.terminals.first(where: { $0.name == "offline-box" })?.error == "connection refused")
+
+        // Regression: cloud shard updated 45m after truncated hourStart must stay online (never falsely marked Offline)
+        let hourStart = utc.dateInterval(of: .hour, for: now)!.start
+        let freshCloudSnap = AgyUsageSnapshot(shards: [
+            makeShard(id: "macbook-pro", name: "MacBook Pro", kind: .cloud, updatedAt: hourStart.addingTimeInterval(45 * 60), days: ["2026-12-15": ["gemini-4-neon": AgyTokenCounts(input: 100, output: 20, calls: 1)]]),
+        ])
+        #expect(freshCloudSnap.summary(for: .today, now: hourStart, calendar: utc).terminals.first?.online == true)
 
         // Cross-timezone mapping (+08:00): UTC 06:00 maps to local hour "14", drilldown isolates that single hour
         var plus8 = Calendar(identifier: .gregorian)
@@ -965,15 +972,26 @@ struct AgyUsageTests {
 
     @Test("AgyUsageFormat.sourceIcon maps SSH, Cloud, and local Mac hardware models / device names")
     @MainActor
-    func localMacModelSourceIcons() {
+    func localMacModelSourceIcons() throws {
         #expect(AgyUsageFormat.sourceIcon(.ssh, deviceName: "dev-linux", hardwareModel: "Mac14,3") == "terminal")
         #expect(AgyUsageFormat.sourceIcon(.cloud, deviceName: "tokyo-vps", hardwareModel: "Mac14,3") == "icloud")
+        #expect(AgyUsageFormat.sourceIcon(.cloud, deviceName: "Alex's MacBook Pro", hardwareModel: "Mac14,3") == "laptopcomputer")
+        #expect(AgyUsageFormat.sourceIcon(.cloud, deviceName: "Home Box", deviceIcon: "macmini", hardwareModel: "MacBookPro18,1") == "macmini")
+        #expect(AgyUsageFormat.sourceIcon(.cloud, deviceName: "dev-linux", deviceIcon: "terminal") == "terminal")
+        #expect(AgyUsageFormat.sourceIcon(.cloud, deviceName: "tokyo-vps", deviceIcon: "invalid.symbol") == "icloud")
         #expect(AgyUsageFormat.sourceIcon(.local, deviceName: "Home Mac", hardwareModel: "Macmini9,1") == "macmini")
         #expect(AgyUsageFormat.sourceIcon(.local, deviceName: "Desk Node", hardwareModel: "Mac14,3") == "macmini")
         #expect(AgyUsageFormat.sourceIcon(.local, deviceName: "Mac Studio", hardwareModel: "Mac14,5") == "macstudio")
         #expect(AgyUsageFormat.sourceIcon(.local, deviceName: "iMac", hardwareModel: "Mac14,5") == "desktopcomputer")
         #expect(AgyUsageFormat.sourceIcon(.local, deviceName: "MacBook Pro", hardwareModel: "Mac14,3") == "laptopcomputer")
         #expect(AgyUsageFormat.sourceIcon(.local, deviceName: "Workstation", hardwareModel: "MacPro7,1") == "macpro.gen3")
+
+        // Verify device_icon JSON round-trip and allowlist sanitization
+        let shard = AgyUsageShard(deviceId: "home", deviceName: "Home", sourceKind: .local, deviceIcon: "macmini")
+        let decoded = try JSONCoding.decode(AgyUsageShard.self, from: try JSONCoding.encode(shard))
+        #expect(decoded.deviceIcon == "macmini")
+        let badShard = AgyUsageShard(deviceId: "bad", deviceName: "Bad", sourceKind: .cloud, deviceIcon: "evil/../../icon")
+        #expect(badShard.deviceIcon == nil)
     }
 }
 

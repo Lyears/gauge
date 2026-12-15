@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Core Token & Shard Models
@@ -69,6 +70,7 @@ public struct AgyUsageShard: Codable, Equatable, Sendable {
     public var deviceId: String
     public var deviceName: String
     public var sourceKind: AgySourceKind
+    public var deviceIcon: String?
     public var updatedAt: Date
     /// Map of local calendar day ("YYYY-MM-DD") -> raw model id -> counts.
     public var days: [String: [String: AgyTokenCounts]]
@@ -80,6 +82,7 @@ public struct AgyUsageShard: Codable, Equatable, Sendable {
         case deviceId = "device_id"
         case deviceName = "device_name"
         case sourceKind = "source_kind"
+        case deviceIcon = "device_icon"
         case updatedAt = "updated_at"
         case days
         case hours
@@ -90,6 +93,7 @@ public struct AgyUsageShard: Codable, Equatable, Sendable {
         deviceId: String,
         deviceName: String,
         sourceKind: AgySourceKind = .local,
+        deviceIcon: String? = nil,
         updatedAt: Date = Date(),
         days: [String: [String: AgyTokenCounts]] = [:],
         hours: [String: [String: AgyTokenCounts]] = [:]
@@ -98,6 +102,7 @@ public struct AgyUsageShard: Codable, Equatable, Sendable {
         self.deviceId = Self.sanitizeDeviceId(deviceId)
         self.deviceName = deviceName.isEmpty ? self.deviceId : deviceName
         self.sourceKind = sourceKind
+        self.deviceIcon = Self.sanitizeDeviceIcon(deviceIcon)
         self.updatedAt = updatedAt
         self.days = days
         self.hours = hours
@@ -111,9 +116,69 @@ public struct AgyUsageShard: Codable, Equatable, Sendable {
         let rawName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
         deviceName = rawName.isEmpty ? deviceId : rawName
         sourceKind = try c.decodeIfPresent(AgySourceKind.self, forKey: .sourceKind) ?? .cloud
+        deviceIcon = Self.sanitizeDeviceIcon(try c.decodeIfPresent(String.self, forKey: .deviceIcon))
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
         days = try c.decodeIfPresent([String: [String: AgyTokenCounts]].self, forKey: .days) ?? [:]
         hours = try c.decodeIfPresent([String: [String: AgyTokenCounts]].self, forKey: .hours) ?? [:]
+    }
+
+    public static let allowedDeviceIcons: Set<String> = [
+        "macmini", "macstudio", "macpro.gen3", "desktopcomputer", "laptopcomputer", "terminal", "icloud",
+    ]
+
+    public static let localHardwareModel: String = {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else { return "" }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &buf, &size, nil, 0) == 0 else { return "" }
+        let bytes = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
+    }()
+
+    private static let macMiniModelIDs: Set<String> = ["mac14,3", "mac14,12", "mac16,10", "mac16,11"]
+    private static let macStudioModelIDs: Set<String> = ["mac13,1", "mac13,2", "mac14,13", "mac14,14", "mac15,14", "mac16,9"]
+    private static let macProModelIDs: Set<String> = ["mac14,8"]
+    private static let iMacModelIDs: Set<String> = ["mac15,4", "mac15,5", "mac16,2", "mac16,3"]
+
+    public static func sanitizeDeviceIcon(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              allowedDeviceIcons.contains(trimmed) else { return nil }
+        return trimmed
+    }
+
+    private static func iconFromDeviceName(_ deviceName: String) -> String? {
+        let name = deviceName.lowercased()
+        if name.contains("macbook") { return "laptopcomputer" }
+        if name.contains("macmini") || name.contains("mac mini") { return "macmini" }
+        if name.contains("macstudio") || name.contains("mac studio") { return "macstudio" }
+        if name.contains("macpro") || name.contains("mac pro") { return "macpro.gen3" }
+        if name.contains("imac") { return "desktopcomputer" }
+        return nil
+    }
+
+    public static func detectLocalDeviceIcon(deviceName: String = "", hardwareModel: String? = nil) -> String {
+        if let byName = iconFromDeviceName(deviceName) { return byName }
+        let model = (hardwareModel ?? localHardwareModel).lowercased()
+        if model.contains("macmini") || macMiniModelIDs.contains(model) { return "macmini" }
+        if model.contains("macstudio") || macStudioModelIDs.contains(model) { return "macstudio" }
+        if model.contains("macpro") || macProModelIDs.contains(model) { return "macpro.gen3" }
+        if model.contains("imac") || iMacModelIDs.contains(model) { return "desktopcomputer" }
+        return "laptopcomputer"
+    }
+
+    public static func resolveDeviceIcon(
+        stored: String?,
+        sourceKind: AgySourceKind,
+        deviceName: String = "",
+        hardwareModel: String? = nil
+    ) -> String {
+        if let valid = sanitizeDeviceIcon(stored) { return valid }
+        if sourceKind == .ssh { return "terminal" }
+        if let byName = iconFromDeviceName(deviceName) { return byName }
+        if sourceKind == .local {
+            return detectLocalDeviceIcon(deviceName: deviceName, hardwareModel: hardwareModel)
+        }
+        return "icloud"
     }
 
     public static func sanitizeDeviceId(_ raw: String) -> String {
@@ -214,6 +279,7 @@ public struct AgyTerminalBreakdown: Equatable, Hashable, Identifiable, Sendable 
     public var deviceId: String
     public var name: String
     public var sourceKind: AgySourceKind
+    public var deviceIcon: String?
     public var tokens: Int64
     public var costUSD: Double
     public var calls: Int64
@@ -225,6 +291,7 @@ public struct AgyTerminalBreakdown: Equatable, Hashable, Identifiable, Sendable 
         deviceId: String,
         name: String,
         sourceKind: AgySourceKind,
+        deviceIcon: String? = nil,
         tokens: Int64 = 0,
         costUSD: Double = 0,
         calls: Int64 = 0,
@@ -235,6 +302,7 @@ public struct AgyTerminalBreakdown: Equatable, Hashable, Identifiable, Sendable 
         self.deviceId = deviceId
         self.name = name
         self.sourceKind = sourceKind
+        self.deviceIcon = AgyUsageShard.sanitizeDeviceIcon(deviceIcon)
         self.tokens = tokens
         self.costUSD = costUSD
         self.calls = calls
@@ -626,14 +694,14 @@ public struct AgyUsageSnapshot: Equatable, Sendable {
                 online = (err == nil)
             case .cloud:
                 sshHostsCovered.insert(AgyUsageShard.canonicalHostKey(for: shard.deviceId))
-                let age = now.timeIntervalSince(shard.updatedAt)
-                online = age >= -300 && age <= 24 * 3600
+                online = true
             }
 
             terminals.append(AgyTerminalBreakdown(
                 deviceId: shard.deviceId,
                 name: shard.deviceName,
                 sourceKind: shard.sourceKind,
+                deviceIcon: shard.deviceIcon,
                 tokens: termCounts.total,
                 costUSD: termCost,
                 calls: termCounts.calls,

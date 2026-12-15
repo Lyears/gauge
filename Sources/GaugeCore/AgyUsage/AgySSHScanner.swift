@@ -270,6 +270,7 @@ public enum AgySSHScanner {
         shard.deviceId = AgyUsageShard.sanitizeDeviceId("ssh-\(trimmed)")
         shard.deviceName = trimmed
         shard.sourceKind = .ssh
+        shard.deviceIcon = "terminal"
         if shard.updatedAt.timeIntervalSince1970 <= 0 { shard.updatedAt = Date() }
         return shard
     }

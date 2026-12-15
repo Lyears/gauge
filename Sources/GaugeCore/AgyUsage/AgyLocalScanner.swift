@@ -133,6 +133,7 @@ public actor AgyLocalScanner {
             deviceId: deviceId,
             deviceName: deviceName,
             sourceKind: .local,
+            deviceIcon: AgyUsageShard.detectLocalDeviceIcon(deviceName: deviceName),
             updatedAt: now,
             days: mergedDays,
             hours: prunedHours

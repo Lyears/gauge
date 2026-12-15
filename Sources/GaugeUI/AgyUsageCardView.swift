@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import GaugeCore
 import SwiftUI
@@ -64,43 +63,18 @@ enum AgyUsageFormat {
         return "\(terminals.count) terminals · \(names)\(extra)"
     }
 
-    nonisolated static let localHardwareModel: String = {
-        var size = 0
-        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else { return "" }
-        var buf = [CChar](repeating: 0, count: size)
-        guard sysctlbyname("hw.model", &buf, &size, nil, 0) == 0 else { return "" }
-        let bytes = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-        return String(decoding: bytes, as: UTF8.self)
-    }()
-
-    private static let macMiniModelIDs: Set<String> = ["mac14,3", "mac14,12", "mac16,10", "mac16,11"]
-    private static let macStudioModelIDs: Set<String> = ["mac13,1", "mac13,2", "mac14,13", "mac14,14", "mac15,14", "mac16,9"]
-    private static let macProModelIDs: Set<String> = ["mac14,8"]
-    private static let iMacModelIDs: Set<String> = ["mac15,4", "mac15,5", "mac16,2", "mac16,3"]
-
     static func sourceIcon(
         _ kind: AgySourceKind,
         deviceName: String = "",
+        deviceIcon: String? = nil,
         hardwareModel: String? = nil
     ) -> String {
-        switch kind {
-        case .ssh: return "terminal"
-        case .cloud: return "icloud"
-        case .local:
-            let name = deviceName.lowercased()
-            if name.contains("macbook") { return "laptopcomputer" }
-            if name.contains("macmini") || name.contains("mac mini") { return "macmini" }
-            if name.contains("macstudio") || name.contains("mac studio") { return "macstudio" }
-            if name.contains("macpro") || name.contains("mac pro") { return "macpro.gen3" }
-            if name.contains("imac") { return "desktopcomputer" }
-
-            let model = (hardwareModel ?? localHardwareModel).lowercased()
-            if model.contains("macmini") || macMiniModelIDs.contains(model) { return "macmini" }
-            if model.contains("macstudio") || macStudioModelIDs.contains(model) { return "macstudio" }
-            if model.contains("macpro") || macProModelIDs.contains(model) { return "macpro.gen3" }
-            if model.contains("imac") || iMacModelIDs.contains(model) { return "desktopcomputer" }
-            return "laptopcomputer"
-        }
+        AgyUsageShard.resolveDeviceIcon(
+            stored: deviceIcon,
+            sourceKind: kind,
+            deviceName: deviceName,
+            hardwareModel: hardwareModel
+        )
     }
 
     static func modelTint(_ modelKey: String, palette p: GaugePalette) -> Color {
@@ -317,6 +291,7 @@ struct AgyUsageCardView: View {
                 deviceId: base.deviceId,
                 name: base.name,
                 sourceKind: base.sourceKind,
+                deviceIcon: base.deviceIcon,
                 tokens: 0,
                 costUSD: 0,
                 calls: 0,
@@ -381,8 +356,14 @@ struct AgyUsageCardView: View {
     }
 
     private func terminalRow(_ term: AgyTerminalBreakdown, dimmed: Bool = false) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: AgyUsageFormat.sourceIcon(term.sourceKind, deviceName: term.name))
+        let helpText: String = {
+            if let err = term.error { return err }
+            if !term.online { return "\(term.name) · offline" }
+            if term.sourceKind == .cloud { return "\(term.name) · synced via cloud" }
+            return term.name
+        }()
+        return HStack(spacing: 7) {
+            Image(systemName: AgyUsageFormat.sourceIcon(term.sourceKind, deviceName: term.name, deviceIcon: term.deviceIcon))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(term.online ? (dimmed ? p.faint : p.muted) : p.warn)
                 .frame(width: 14, alignment: .center)
@@ -409,7 +390,7 @@ struct AgyUsageCardView: View {
             Spacer(minLength: 6)
             metricsPair(tokens: term.tokens, costUSD: term.costUSD, tokenSize: 11, costSize: 11.5, dimmed: dimmed)
         }
-        .help(term.error ?? (term.online ? term.name : "\(term.name) · offline"))
+        .help(helpText)
     }
 
     private func modelRow(_ model: AgyModelBreakdown, maxTokens: Int64, dimmed: Bool = false) -> some View {
