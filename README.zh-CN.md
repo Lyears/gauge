@@ -8,36 +8,11 @@
 <br><br>
 
 <p>
-  <a href="https://github.com/Lyears/gauge/releases/latest">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/download-dark.svg">
-      <img src="docs/badges/download-light.svg" height="38" alt="下载 .dmg">
-    </picture>
-  </a>&nbsp;
-  <a href="CHANGELOG.md">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/changelog-dark.svg">
-      <img src="docs/badges/changelog-light.svg" height="38" alt="更新日志">
-    </picture>
-  </a>&nbsp;
-  <a href="https://github.com/Lyears/gauge/issues">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/issues-dark.svg">
-      <img src="docs/badges/issues-light.svg" height="38" alt="问题反馈">
-    </picture>
-  </a>&nbsp;
-  <a href="https://github.com/abcdlsj/gauge">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/upstream-dark.svg">
-      <img src="docs/badges/upstream-light.svg" height="38" alt="上游仓库">
-    </picture>
-  </a>&nbsp;
-  <a href="README.md">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/lang-en-dark.svg">
-      <img src="docs/badges/lang-en-light.svg" height="38" alt="English">
-    </picture>
-  </a>
+  <a href="https://github.com/Lyears/gauge/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/download-dark.svg"><img src="docs/badges/download-light.svg" height="38" alt="下载 .dmg"></picture></a>&nbsp;
+  <a href="CHANGELOG.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/changelog-dark.svg"><img src="docs/badges/changelog-light.svg" height="38" alt="更新日志"></picture></a>&nbsp;
+  <a href="https://github.com/Lyears/gauge/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/issues-dark.svg"><img src="docs/badges/issues-light.svg" height="38" alt="问题反馈"></picture></a>&nbsp;
+  <a href="https://github.com/abcdlsj/gauge"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/upstream-dark.svg"><img src="docs/badges/upstream-light.svg" height="38" alt="上游仓库"></picture></a>&nbsp;
+  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/lang-en-dark.svg"><img src="docs/badges/lang-en-light.svg" height="38" alt="English"></picture></a>
 </p>
 
 <p>

@@ -8,36 +8,11 @@
 <br><br>
 
 <p>
-  <a href="https://github.com/Lyears/gauge/releases/latest">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/download-dark.svg">
-      <img src="docs/badges/download-light.svg" height="38" alt="Download .dmg">
-    </picture>
-  </a>&nbsp;
-  <a href="CHANGELOG.md">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/changelog-dark.svg">
-      <img src="docs/badges/changelog-light.svg" height="38" alt="Changelog">
-    </picture>
-  </a>&nbsp;
-  <a href="https://github.com/Lyears/gauge/issues">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/issues-dark.svg">
-      <img src="docs/badges/issues-light.svg" height="38" alt="Issues">
-    </picture>
-  </a>&nbsp;
-  <a href="https://github.com/abcdlsj/gauge">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/upstream-dark.svg">
-      <img src="docs/badges/upstream-light.svg" height="38" alt="Upstream">
-    </picture>
-  </a>&nbsp;
-  <a href="README.zh-CN.md">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/badges/lang-zh-dark.svg">
-      <img src="docs/badges/lang-zh-light.svg" height="38" alt="简体中文">
-    </picture>
-  </a>
+  <a href="https://github.com/Lyears/gauge/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/download-dark.svg"><img src="docs/badges/download-light.svg" height="38" alt="Download .dmg"></picture></a>&nbsp;
+  <a href="CHANGELOG.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/changelog-dark.svg"><img src="docs/badges/changelog-light.svg" height="38" alt="Changelog"></picture></a>&nbsp;
+  <a href="https://github.com/Lyears/gauge/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/issues-dark.svg"><img src="docs/badges/issues-light.svg" height="38" alt="Issues"></picture></a>&nbsp;
+  <a href="https://github.com/abcdlsj/gauge"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/upstream-dark.svg"><img src="docs/badges/upstream-light.svg" height="38" alt="Upstream"></picture></a>&nbsp;
+  <a href="README.zh-CN.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/lang-zh-dark.svg"><img src="docs/badges/lang-zh-light.svg" height="38" alt="简体中文"></picture></a>
 </p>
 
 <p>
