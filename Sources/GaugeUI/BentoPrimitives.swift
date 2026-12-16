@@ -58,7 +58,8 @@ extension GaugePalette {
     }
     func reorderToggle(_ active: Binding<Bool>) -> some View {
         Button(active.wrappedValue ? "Done" : "Reorder") { active.wrappedValue.toggle() }.buttonStyle(.plain).font(GaugeFont.sans(11, weight: .semibold))
-            .foregroundColor(active.wrappedValue ? surface : muted).padding(.horizontal, 6).padding(.vertical, 3).background(active.wrappedValue ? text : .clear).clipShape(RoundedRectangle(cornerRadius: 6))
+            .foregroundColor(active.wrappedValue ? surface : muted).padding(.horizontal, 6).padding(.vertical, 3)
+            .background(active.wrappedValue ? text : Color.black.opacity(0.001)).clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
     }
     func orderArrows(canUp: Bool, canDown: Bool, onMove: @escaping (Int) -> Void) -> some View {
         HStack(spacing: 3) {
@@ -96,23 +97,62 @@ struct BentoCard<Content: View>: View {
             .shadow(color: .black.opacity(p.isDark ? 0.24 : 0.035), radius: 6, y: 2)
     }
 }
+struct InstantSegmentButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration)
+    }
+
+    private struct BodyView: View {
+        let configuration: Configuration
+        @ViewState private var triggered = false
+
+        var body: some View {
+            configuration.label
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard !triggered else { return }
+                            triggered = true
+                            configuration.trigger()
+                        }
+                        .onEnded { _ in
+                            triggered = false
+                        }
+                )
+        }
+    }
+}
+
 struct BentoSegmentedBar<Tab: Hashable>: View {
     let items: [(tab: Tab, title: String, count: Int?)]
     @Binding var selection: Tab
+    @ViewState private var hoveredTab: Tab?
     @Environment(\.gaugePalette) private var p
     var body: some View {
         HStack(spacing: 3) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 let sel = selection == item.tab
-                Button { selection = item.tab } label: {
+                let hovered = hoveredTab == item.tab
+                Button {
+                    guard selection != item.tab else { return }
+                    selection = item.tab
+                } label: {
                     HStack(spacing: 5) {
                         Text(item.title).font(GaugeFont.sans(12, weight: sel ? .semibold : .medium))
                         if let c = item.count, c > 0 { Text("\(c)").font(GaugeFont.mono(10, weight: .semibold)).foregroundColor(sel ? p.muted : p.faint) }
                     }
-                    .foregroundColor(sel ? p.text : p.muted).frame(maxWidth: .infinity).frame(height: 28)
-                    .background(sel ? p.surface : .clear).clipShape(RoundedRectangle(cornerRadius: 8.5)).shadow(color: sel ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                    .foregroundColor(sel || hovered ? p.text : p.muted)
+                    .frame(maxWidth: .infinity).frame(height: 28)
+                    .background(sel ? p.surface : (hovered ? p.surface.opacity(0.45) : Color.black.opacity(0.001)))
+                    .clipShape(RoundedRectangle(cornerRadius: 8.5))
+                    .shadow(color: sel ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(InstantSegmentButtonStyle())
+                .onHover { isOver in
+                    hoveredTab = isOver ? item.tab : (hoveredTab == item.tab ? nil : hoveredTab)
+                }
             }
         }
         .padding(3).background(p.surface2).clipShape(RoundedRectangle(cornerRadius: 11))

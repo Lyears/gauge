@@ -139,7 +139,7 @@ struct PreferencesSectionView: View {
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(on ? p.surface : Color.black.opacity(0.001)).clipShape(RoundedRectangle(cornerRadius: 6))
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain).contentShape(Rectangle())
+                        }.buttonStyle(InstantSegmentButtonStyle())
                     }
                 }.padding(2).bentoSurface(p.surfaceSub, border: p.line, radius: 8)
             }

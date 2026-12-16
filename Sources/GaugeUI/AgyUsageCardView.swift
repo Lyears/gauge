@@ -273,7 +273,7 @@ struct AgyUsageCardView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(footerHovered ? p.surfaceSub : .clear)
+            .background(footerHovered ? p.surfaceSub : Color.black.opacity(0.001))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -620,33 +620,6 @@ private struct AgyInteractiveBarChart: View {
             }
             .font(GaugeFont.sans(9.5, weight: .regular).monospacedDigit())
             .foregroundColor(p.faint)
-        }
-    }
-}
-
-private struct InstantSegmentButtonStyle: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        BodyView(configuration: configuration)
-    }
-
-    private struct BodyView: View {
-        let configuration: Configuration
-        @ViewState private var triggered = false
-
-        var body: some View {
-            configuration.label
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in
-                            guard !triggered else { return }
-                            triggered = true
-                            configuration.trigger()
-                        }
-                        .onEnded { _ in
-                            triggered = false
-                        }
-                )
         }
     }
 }

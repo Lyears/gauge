@@ -1,0 +1,75 @@
+# Changelog
+
+All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
+
+## [0.11.3] - 2026-12-16
+
+### Fixed
+- **Settings & Detail Segmented Bar Hit-Testing**: Upgraded `BentoSegmentedBar` (`Accounts | Preferences`, `Cards | Config`), the menu bar `Display` (`Icon | Bars | Dial`) switcher, `Reorder` toggle, usage footer toggle, and overview status rows to full-box hit-testing (`Color.black.opacity(0.001)` + `.contentShape(Rectangle())`) and shared `InstantSegmentButtonStyle` (`mouseDown` trigger), preventing missed clicks on blank padding or 1 Hz refresh ticks.
+
+### Improved
+- **Release Changelog Automation**: Added `CHANGELOG.md` covering `v0.10.0` through `v0.11.3` and updated `.github/workflows/release.yml` to automatically populate GitHub Release notes from the matching `CHANGELOG.md` entry.
+
+## [0.11.2] - 2026-12-16
+
+### Fixed
+- **Zero-Usage Remote Shard Filtering**: SSH and cloud shards with no Antigravity conversation usage (`days` and `hours` empty) are no longer cached locally, uploaded to GCS, or shown in Overview (discovered SSH hosts still remain visible in Preferences).
+- **Local Machine Self-Sync Guard**: Always exclude local host and empty SSH canonical keys when pulling cloud shards so a zero-usage Mac never pulls back a stale cloud copy of itself.
+- **Reduced Offline Noise**: Suppressed Overview `Offline/Error` rows for unreachable auto-discovered IDE SSH hosts that have no usage history (still displayed for hosts with prior usage or explicitly added under `Extra SSH hosts`).
+
+## [0.11.1] - 2026-12-15
+
+### Fixed
+- **Cloud-Synced Hardware Icons**: Each device now syncs its allowlisted hardware SF Symbol (`device_icon`, e.g. `macmini`, `laptopcomputer`, `macstudio`, `terminal`) in cloud usage shards with automatic fallback inference for legacy shards.
+- **False Offline Badge**: Fixed cloud-synced terminals falsely showing an `Offline` pill when uploaded within the current hour due to truncated `hourStart` age comparison.
+
+## [0.11.0] - 2026-12-15
+
+### Added
+- **Multi-Terminal Antigravity Usage & Cost Tracking**: Incrementally scans local and auto-discovered Remote-SSH Antigravity transcripts to estimate API cost, total tokens, cache hit rate, call counts, per-terminal totals, and per-model breakdowns across `Today` (24 local hourly bars), `7d`, and `30d`.
+- **Interactive Usage Bento Card**: Instant `mouseDown` `Today | 7d | 30d` switcher, full-card live scrubbing on bar hover (Hero metrics + `TERMINALS` + `MODELS` update smoothly with zero height jitter), click-to-pin bar inspection, and dynamic Mac hardware icons.
+- **Zero-Config Cloud Sync (GCS)**: Single `Cloud sync (GCS)` toggle in **Settings → Preferences** with automatic 3-tier auth fallback (`local gcloud` → `LAN SSH gcloud relay` → Gauge built-in Google OAuth), cross-project existing-bucket reuse (never creates duplicate buckets), and clean per-device remote/local cleanup when turned off.
+
+### Improved
+- **Popover Polish**: Removed the initial blue focus ring on popover open and improved segmented control hit-testing.
+
+## [0.10.6] - 2026-12-13
+
+### Improved
+- **Key & Updater Hardening (Upstream Sync)**: Reject truncated `gauge.key` files instead of silently overwriting them, gate updater test env overrides (`GAUGE_UPDATE_*`) behind `#if DEBUG`, and persist relaunch failure logs to `~/Library/Logs/gauge-updater.log`.
+- **Settings About & Updater Card**: Added an inline About & update status card in **Settings → Preferences** alongside refined payload disclosure chevrons.
+- **Visual Polish**: Synced translucent card borders, warm-paper brand mark, updated `AppIcon.icns`, and refreshed light/dark popover screenshots.
+
+## [0.10.5] - 2026-12-07
+
+### Improved
+- **Redesigned Menu Bar Dial & Bars Icons**: Upgraded the `Dial` menu bar style to an arc-over-icon layout without cramped numeric text, and refined `Bars` into cleaner frameless capsule tracks with crisp dark/light template contrast.
+- **Pixel Bounds Regression Tests**: Added bitmap rendering tests for the updated menu bar dial and capsule bar template icons.
+
+## [0.10.4] - 2026-12-06
+
+### Improved
+- **Bolder Gauge Pace Needle**: Enlarged the expected-pace marker on 40-segment meters (`4.4pt` clean cutout, `2pt` full-contrast needle extending slightly above/below the bar, and a crisp `7.2×4.5pt` top pointer) for immediate readability in light and dark modes.
+- **Refined Inline Pace Readability**: Slightly bumped inline pace contrast (`10.5pt medium` behind delta, `10pt semibold` ahead warning pill) and tightened row padding.
+
+## [0.10.3] - 2026-12-06
+
+### Added
+- **Live Menu Bar Usage Display**: Switch between `Icon`, `Bars`, and `Icon + %` under **Settings → Preferences → Menu bar icon → Display** with render-key caching and zero background timers.
+- **Gauge-Native Pace Ticks & Inline Indicators**: Periodic 40-segment meters render expected linear pace ticks and compact single-line header indicators (`↑ +N% · ~Xh Ym` / `· -N%`).
+- **Deduplicated macOS Usage Notifications**: Native `UserNotifications` alerts on low quota (`≤20%`), depletion (`≤1%`), and cycle reset recovery, deduplicated per reset cycle.
+
+## [0.10.2] - 2026-12-06
+
+### Improved
+- **Native macOS `NSPopover`**: Replaced the custom borderless `NSPanel`, manual frame positioning, and event monitors with a pre-created `NSPopover` (`behavior = .transient`, `animates = true`) backed by `NSHostingController` (`-30 LOC`, zero double borders, flicker-free height sizing).
+
+## [0.10.1] - 2026-12-06
+
+### Fixed
+- **Menu Bar Template Icons**: Fixed a 2× CoreGraphics CTM double-scaling bug in `GaugeArtwork.trayTemplateImage` that enlarged and clipped retina menu bar icons, with `44×44` `@2x` bitmap bounds regression tests.
+
+## [0.10.0] - 2026-12-06
+
+### Added
+- **Pure Native Swift 6 Rewrite**: Complete macOS 13+ rewrite in Swift 6 (`AppKit` + `SwiftUI`) with zero third-party dependencies (`-54.8%` LOC, ~7× smaller universal `.dmg`, single native process, zero hidden-window timers/animations), preserving 100% feature parity and byte-level compatibility with existing `quota.db` and `gauge.key`.

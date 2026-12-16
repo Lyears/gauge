@@ -431,7 +431,7 @@ private struct StartupSetupView: View {
                     p.pill(row.word, isErr ? .err : ((row.status == .unconfigured || row.status == .running) ? .accent : .neutral))
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundColor(p.faint.opacity(hovered ? 1 : 0.6))
                 }
-                .padding(.horizontal, 9).padding(.vertical, 8).background(hovered ? p.surface2 : .clear).clipShape(RoundedRectangle(cornerRadius: 9))
+                .padding(.horizontal, 9).padding(.vertical, 8).background(hovered ? p.surface2 : Color.black.opacity(0.001)).clipShape(RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle())
             }
             .buttonStyle(.plain).padding(.horizontal, 5).help(row.detail).onHover { hovered = $0 }
         }
