@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="38" viewBox="0 0 112 38" fill="none">
+  <defs>
+    <linearGradient id="pbg" x1="0" y1="0" x2="0" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F5F5F0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.75" y="0.75" width="110.5" height="36.5" rx="11" fill="url(#pbg)" stroke="#121417" stroke-opacity="0.10" stroke-width="1.2"/>
+  <line x1="12" y1="1.6" x2="100" y2="1.6" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="1"/>
+  <rect x="7" y="7" width="24" height="24" rx="7" fill="#FF5A1F" fill-opacity="0.12"/>
+  <g transform="translate(11 11)" stroke="#FF5A1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <circle cx="8" cy="8" r="5.5"/><path d="M2.8 8h10.4"/><path d="M8 2.5c1.7 1.6 2.5 3.4 2.5 5.5S9.7 11.9 8 13.5C6.3 11.9 5.5 10.1 5.5 8S6.3 4.1 8 2.5Z"/>
+  </g>
+  <text x="39" y="23.2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" letter-spacing="-0.1" fill="#121417">简体中文</text>
+  
+</svg>

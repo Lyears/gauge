@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="148" height="38" viewBox="0 0 148 38" fill="none">
+  <defs>
+    <linearGradient id="pbg" x1="0" y1="0" x2="0" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#181B21"/>
+      <stop offset="100%" stop-color="#121419"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.75" y="0.75" width="146.5" height="36.5" rx="11" fill="url(#pbg)" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.2"/>
+  <line x1="12" y1="1.6" x2="136" y2="1.6" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
+  <rect x="7" y="7" width="24" height="24" rx="7" fill="#FF5A1F" fill-opacity="0.17"/>
+  <g transform="translate(11 11)" stroke="#FF5A1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M8 2.5v8"/><path d="M4.8 7.6 8 10.8l3.2-3.2"/><path d="M3 13h10"/>
+  </g>
+  <text x="39" y="23.2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" letter-spacing="-0.1" fill="#F2F3F5">Download</text>
+  <text x="134" y="22.8" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#8C939E">.dmg</text>
+</svg>
