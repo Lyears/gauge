@@ -310,9 +310,11 @@ public actor AgyUsageTracker {
                 return true
             }
             cachedShards[report.shard.deviceId] = report.shard
-            activeShardsForUpload.append(report.shard)
+            if report.shard.hasAnyUsage {
+                activeShardsForUpload.append(report.shard)
+            }
             lastLocalScanAt = Date()
-        } else if let existingLocal = cachedShards[localId] {
+        } else if let existingLocal = cachedShards[localId], existingLocal.hasAnyUsage {
             activeShardsForUpload.append(existingLocal)
         }
 
@@ -320,6 +322,7 @@ public actor AgyUsageTracker {
         if runRemote {
             let discovered = config.autoDiscoverSSH ? sshDiscover() : []
             snapshot.status.discoveredSSHHosts = discovered
+            snapshot.status.explicitSSHHosts = Set(config.extraSSHHosts)
 
             let disabledSet = Set(config.disabledSSHHosts)
             let disabledKeys = Set(config.disabledSSHHosts.map { AgyUsageShard.canonicalHostKey(for: $0) })
@@ -339,9 +342,12 @@ public actor AgyUsageTracker {
                 targetSSHIds.insert(AgyUsageShard.sanitizeDeviceId("ssh-\(h)"))
             }
 
-            // Prune removed/disabled SSH shards; retain offline cache only for active targets.
+            // Prune removed/disabled/empty remote shards; retain offline cache only for active targets with history.
             cachedShards = cachedShards.filter { key, shard in
                 let canon = AgyUsageShard.canonicalHostKey(for: key)
+                if shard.sourceKind != .local && !shard.hasAnyUsage {
+                    return false
+                }
                 if shard.sourceKind == .ssh {
                     return targetSSHIds.contains(shard.deviceId)
                 }
@@ -352,6 +358,7 @@ public actor AgyUsageTracker {
             }
 
             var sshErrors: [String: String] = [:]
+            var emptySSHKeys = Set<String>()
             if !targetHosts.isEmpty {
                 let collectFn = sshCollect
                 let results = await withTaskGroup(of: (String, Result<AgyUsageShard, Error>).self) { group in
@@ -373,8 +380,13 @@ public actor AgyUsageTracker {
                         cachedShards = cachedShards.filter { k, v in
                             !(v.sourceKind == .cloud && AgyUsageShard.canonicalHostKey(for: k) == hostCanon)
                         }
-                        cachedShards[shard.deviceId] = shard
-                        activeShardsForUpload.append(shard)
+                        if shard.hasAnyUsage {
+                            cachedShards[shard.deviceId] = shard
+                            activeShardsForUpload.append(shard)
+                        } else {
+                            cachedShards.removeValue(forKey: shard.deviceId)
+                            emptySSHKeys.insert(hostCanon)
+                        }
                     case .failure(let err):
                         sshErrors[host] = err.localizedDescription
                     }
@@ -397,8 +409,11 @@ public actor AgyUsageTracker {
                             pendingHashes.append((canon, digest))
                         }
                     }
-                    let freshIds = Set(activeShardsForUpload.map(\.deviceId))
-                    let freshKeys = Set(activeShardsForUpload.map { AgyUsageShard.canonicalHostKey(for: $0.deviceId) })
+                    var freshIds = Set(activeShardsForUpload.map(\.deviceId))
+                    freshIds.insert(localId)
+                    var freshKeys = Set(activeShardsForUpload.map { AgyUsageShard.canonicalHostKey(for: $0.deviceId) })
+                    freshKeys.insert(localCanonKey)
+                    freshKeys.formUnion(emptySSHKeys)
                     let relayHosts = candidateRelayHosts(
                         config: config,
                         discovered: discovered,
@@ -447,8 +462,9 @@ public actor AgyUsageTracker {
 
                         var mergedCloudCount = 0
                         for shard in remoteShards {
+                            guard shard.hasAnyUsage else { continue }
                             let canon = AgyUsageShard.canonicalHostKey(for: shard.deviceId)
-                            if freshIds.contains(shard.deviceId) || freshKeys.contains(canon) { continue }
+                            if freshIds.contains(shard.deviceId) || freshKeys.contains(canon) || emptySSHKeys.contains(canon) { continue }
                             if disabledKeys.contains(canon) { continue }
                             if let sshHost = targetHostByKey[canon] {
                                 let sshId = AgyUsageShard.sanitizeDeviceId("ssh-\(sshHost)")
@@ -521,7 +537,9 @@ public actor AgyUsageTracker {
     private func loadCachedShards() {
         guard let data = try? Data(contentsOf: shardsFile),
               let shards = try? JSONCoding.decode([AgyUsageShard].self, from: data) else { return }
-        for s in shards { cachedShards[s.deviceId] = s }
+        for s in shards where s.sourceKind == .local || s.hasAnyUsage {
+            cachedShards[s.deviceId] = s
+        }
         snapshot.shards = orderedShards()
     }
 

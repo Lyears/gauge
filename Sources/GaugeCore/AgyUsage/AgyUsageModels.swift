@@ -122,6 +122,11 @@ public struct AgyUsageShard: Codable, Equatable, Sendable {
         hours = try c.decodeIfPresent([String: [String: AgyTokenCounts]].self, forKey: .hours) ?? [:]
     }
 
+    public var hasAnyUsage: Bool {
+        days.values.contains { $0.values.contains { !$0.isEmpty } }
+            || hours.values.contains { $0.values.contains { !$0.isEmpty } }
+    }
+
     public static let allowedDeviceIcons: Set<String> = [
         "macmini", "macstudio", "macpro.gen3", "desktopcomputer", "laptopcomputer", "terminal", "icloud",
     ]
@@ -512,6 +517,7 @@ public struct AgySyncConfig: Equatable, Codable, Sendable {
 public struct AgySyncStatus: Equatable, Sendable {
     public var lastSyncedAt: Date?
     public var discoveredSSHHosts: [String]
+    public var explicitSSHHosts: Set<String>
     public var sshErrors: [String: String]
     public var cloudSyncStatus: String
     public var cloudSyncBucket: String
@@ -524,6 +530,7 @@ public struct AgySyncStatus: Equatable, Sendable {
     public init(
         lastSyncedAt: Date? = nil,
         discoveredSSHHosts: [String] = [],
+        explicitSSHHosts: Set<String> = [],
         sshErrors: [String: String] = [:],
         cloudSyncStatus: String = "",
         cloudSyncBucket: String = "",
@@ -535,6 +542,7 @@ public struct AgySyncStatus: Equatable, Sendable {
     ) {
         self.lastSyncedAt = lastSyncedAt
         self.discoveredSSHHosts = discoveredSSHHosts
+        self.explicitSSHHosts = explicitSSHHosts
         self.sshErrors = sshErrors
         self.cloudSyncStatus = cloudSyncStatus
         self.cloudSyncBucket = cloudSyncBucket
@@ -620,6 +628,7 @@ public struct AgyUsageSnapshot: Equatable, Sendable {
         }
 
         for shard in shards {
+            if shard.sourceKind != .local && !shard.hasAnyUsage { continue }
             guard seenTerminalIds.insert(shard.deviceId).inserted else { continue }
             var termCounts = AgyTokenCounts()
             var termCost = 0.0
@@ -711,10 +720,13 @@ public struct AgyUsageSnapshot: Equatable, Sendable {
             ))
         }
 
+        let discoveredSet = Set(status.discoveredSSHHosts)
         for (host, errMsg) in status.sshErrors {
             let sshId = AgyUsageShard.sanitizeDeviceId("ssh-\(host)")
             let canon = AgyUsageShard.canonicalHostKey(for: host)
             if sshHostsCovered.contains(host) || sshHostsCovered.contains(sshId) || sshHostsCovered.contains(canon) { continue }
+            // Suppress Overview noise for auto-discovered IDE SSH hosts that have never recorded any usage.
+            if discoveredSet.contains(host) && !status.explicitSSHHosts.contains(host) { continue }
             guard seenTerminalIds.insert(sshId).inserted else { continue }
             terminals.append(AgyTerminalBreakdown(
                 deviceId: sshId,

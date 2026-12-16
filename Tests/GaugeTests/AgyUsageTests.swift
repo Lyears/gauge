@@ -211,7 +211,7 @@ struct AgyUsageTests {
         )
         let snapshot = AgyUsageSnapshot(
             shards: [macShard, nasShard, cloudShard],
-            status: AgySyncStatus(lastSyncedAt: now, discoveredSSHHosts: ["dev-linux", "offline-box"], sshErrors: ["offline-box": "connection refused"])
+            status: AgySyncStatus(lastSyncedAt: now, discoveredSSHHosts: ["dev-linux"], explicitSSHHosts: ["offline-box"], sshErrors: ["offline-box": "connection refused"])
         )
 
         // Today summary (UTC 10:00)
@@ -368,7 +368,11 @@ struct AgyUsageTests {
         )
 
         let brainDir = dir.appendingPathComponent("brain", isDirectory: true)
-        try FileManager.default.createDirectory(at: brainDir, withIntermediateDirectories: true)
+        let logDir = brainDir.appendingPathComponent("conv-oauth/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let nowISO = ISO8601DateFormatter().string(from: Date())
+        try "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":1,\"created_at\":\"\(nowISO)\",\"input_tokens\":500,\"cache_read_tokens\":0,\"output_tokens\":100}\n"
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
         let tracker = AgyUsageTracker(
             store: store,
             deps: deps,
@@ -427,7 +431,11 @@ struct AgyUsageTests {
         defer { Task { await store.close() } }
         let deps = ProviderDeps(store: store)
         let brainDir = dir.appendingPathComponent("brain", isDirectory: true)
-        try FileManager.default.createDirectory(at: brainDir, withIntermediateDirectories: true)
+        let logDir = brainDir.appendingPathComponent("conv-oauth/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let nowISO = ISO8601DateFormatter().string(from: Date())
+        try "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":1,\"created_at\":\"\(nowISO)\",\"input_tokens\":500,\"cache_read_tokens\":0,\"output_tokens\":100}\n"
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
 
         let now = Date()
         let today = AgyUsageSnapshot.dayString(from: now)
@@ -869,7 +877,11 @@ struct AgyUsageTests {
         defer { Task { await store.close() } }
         let deps = ProviderDeps(store: store)
         let brainDir = dir.appendingPathComponent("brain", isDirectory: true)
-        try FileManager.default.createDirectory(at: brainDir, withIntermediateDirectories: true)
+        let logDir = brainDir.appendingPathComponent("conv-oauth/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let nowISO = ISO8601DateFormatter().string(from: Date())
+        try "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":1,\"created_at\":\"\(nowISO)\",\"input_tokens\":500,\"cache_read_tokens\":0,\"output_tokens\":100}\n"
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
 
         let now = Date()
         let today = AgyUsageSnapshot.dayString(from: now)
@@ -992,6 +1004,67 @@ struct AgyUsageTests {
         #expect(decoded.deviceIcon == "macmini")
         let badShard = AgyUsageShard(deviceId: "bad", deviceName: "Bad", sourceKind: .cloud, deviceIcon: "evil/../../icon")
         #expect(badShard.deviceIcon == nil)
+    }
+
+    // MARK: - 11. Zero-Usage Remote Host Filtering & Auto-Discovered Offline Noise Suppression
+
+    @Test("Zero-usage SSH/cloud shards are never uploaded or shown in Overview, and offline auto-discovered empty hosts stay out of Overview")
+    func zeroUsageRemoteHostFiltering() async throws {
+        let dir = try makeTempDir(prefix: "agy-empty-filter")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = try await makeTestStore(in: dir)
+        defer { Task { await store.close() } }
+        let deps = ProviderDeps(store: store)
+        var cfg = AgySyncConfig()
+        cfg.deviceName = "Work Mac"
+        cfg.extraSSHHosts = ["manual-offline"]
+        try await cfg.save(to: store)
+
+        let emptyCloud = makeShard(id: "stale-empty-cloud", name: "stale-empty-cloud", kind: .cloud, days: [:])
+        let activeCloud = makeShard(id: "home-mac", name: "Home Mac", kind: .cloud, days: ["2026-12-16": ["gemini-4-neon": AgyTokenCounts(input: 500, output: 100, calls: 1)]])
+        let mockGCS = MockGCSState(bucketExists: true, initialObjects: [
+            "shards/stale-empty-cloud.json": try JSONCoding.encode(emptyCloud),
+            "shards/home-mac.json": try JSONCoding.encode(activeCloud),
+        ])
+        let server = try await LoopbackHTTPServer.start { req in mockGCS.handle(req) }
+        defer { server.stop() }
+        let baseURL = URL(string: "http://127.0.0.1:\(server.port)")!
+
+        let gcs = AgyGCSSync(
+            deps: deps,
+            apiBase: baseURL,
+            localGcloud: { ("test-bearer-token", "demo-cloud") }
+        )
+
+        let tracker = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: dir.appendingPathComponent("cache"),
+            brainDir: dir.appendingPathComponent("empty-brain"),
+            gcsSync: gcs,
+            sshDiscover: { ["idle-gpu-box", "unreachable-office-box"] },
+            sshCollect: { host in
+                if host == "idle-gpu-box" {
+                    return AgyUsageShard(deviceId: "ssh-\(host)", deviceName: host, sourceKind: .ssh, deviceIcon: "terminal")
+                }
+                throw ProviderError.network("Operation timed out")
+            }
+        )
+
+        let snap = await tracker.refresh(includeRemote: true, force: true)
+        let summary = snap.summary(for: .month, now: Date())
+
+        // Preferences still sees auto-discovered hosts, but Overview hides empty SSH/cloud shards & unreachable auto-discovered empty hosts
+        #expect(snap.status.discoveredSSHHosts == ["idle-gpu-box", "unreachable-office-box"])
+        #expect(mockGCS.object(named: "shards/idle-gpu-box.json") == nil)
+        #expect(mockGCS.object(named: "shards/work-mac.json") == nil)
+        #expect(!summary.terminals.contains(where: { $0.name == "idle-gpu-box" }))
+        #expect(!summary.terminals.contains(where: { $0.name == "stale-empty-cloud" }))
+        #expect(!summary.terminals.contains(where: { $0.name == "unreachable-office-box" }))
+        // Active cloud peer and explicitly added offline extraSSHHost still appear
+        #expect(summary.terminals.contains(where: { $0.deviceId == "home-mac" }))
+        #expect(summary.terminals.contains(where: { $0.name == "manual-offline" && !$0.online }))
     }
 }
 
