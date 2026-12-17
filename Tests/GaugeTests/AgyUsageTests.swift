@@ -142,12 +142,16 @@ struct AgyUsageTests {
     @Test("AgyPricing rates & display names match table and AgyUsageSnapshot.summary aggregates Today/7d/30d across terminals")
     func pricingAndSummaryAggregation() {
         let rateCases: [(model: String, expected: AgyPricing.Rate?, display: String)] = [
-            ("gemini-4-neon-high", AgyPricing.Rate(input: 0.50, cacheRead: 0.05, output: 3.00), "Gemini 4 Neon"),
-            ("gemini-4-hydrogen-tiered-xhigh", AgyPricing.Rate(input: 2.00, cacheRead: 0.20, output: 12.00), "Gemini 4 Hydrogen"),
+            ("gemini-4-carbon-high", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini 4 Carbon"),
+            ("gemini-4-argon", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini 4 Argon"),
+            ("gemini-4-neon-high", AgyPricing.Rate(input: 3.00, cacheRead: 0.15, output: 15.00), "Gemini 4 Neon"),
+            ("gemini-4-hydrogen-tiered-xhigh", AgyPricing.Rate(input: 1.50, cacheRead: 0.075, output: 7.50), "Gemini 4 Hydrogen"),
+            ("gemini-3-1-pro", AgyPricing.Rate(input: 2.00, cacheRead: 0.20, output: 12.00), "Gemini 3.1 Pro"),
             ("gemini-3-flash-preview", AgyPricing.Rate(input: 0.30, cacheRead: 0.03, output: 2.50), "Gemini 3 Flash"),
             ("gemini-2.0-experimental", AgyPricing.Rate(input: 1.25, cacheRead: 0.125, output: 10.00), "Gemini 2.0 Experimental"),
-            ("claude-opus-5-5", AgyPricing.Rate(input: 5.00, cacheRead: 0.50, output: 25.00), "Claude Opus 5.5"),
+            ("claude-opus-5-5", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Claude Opus 5.5"),
             ("claude-opus-4-1", AgyPricing.Rate(input: 15.00, cacheRead: 1.50, output: 75.00), "Claude Opus 4.1"),
+            ("claude-sonnet-5-5", AgyPricing.Rate(input: 2.00, cacheRead: 0.10, output: 10.00), "Claude Sonnet 5.5"),
             ("claude-sonnet-4-6-20260514", AgyPricing.Rate(input: 3.00, cacheRead: 0.30, output: 15.00), "Claude Sonnet 4.6"),
             ("claude-haiku-4-5", AgyPricing.Rate(input: 1.00, cacheRead: 0.10, output: 5.00), "Claude Haiku 4.5"),
             ("gpt-6-astra", AgyPricing.Rate(input: 10.00, cacheRead: 1.00, output: 50.00), "GPT 6 Astra"),
@@ -167,8 +171,8 @@ struct AgyUsageTests {
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         let now = JSONCoding.parseRFC3339("2026-12-15T10:00:00Z")!
 
-        // Today (2026-12-15): Mac has neon-high (1M in, 9M cache, 0.5M out => $0.50 + $0.45 + $1.50 = $2.45)
-        // Today (2026-12-15): dev-linux has neon-xhigh (1M in, 1M cache, 0 output => $0.50 + $0.05 = $0.55)
+        // Today (2026-12-15): Mac has neon-high (1M in, 9M cache, 0.5M out => $3.00 + $1.35 + $7.50 = $11.85)
+        // Today (2026-12-15): dev-linux has neon-xhigh (1M in, 1M cache, 0 output => $3.00 + $0.15 = $3.15)
         // 3 days ago (2026-12-12): dev-linux has claude-sonnet-4-6 (1M in, 0 cache, 1M out => $3 + $15 = $18.00)
         // 20 days ago (2026-11-25): remote cloud shard has gpt-5.4 (2M in, 0 cache, 0 out => $5.00)
         // 40 days ago (2026-11-05): outside 30d window, ignored
@@ -219,7 +223,7 @@ struct AgyUsageTests {
         #expect(today.totalTokens == 12_500_000)
         #expect(today.calls == 14)
         #expect(abs((today.cacheHitRate ?? 0) - (10_000_000.0 / 12_000_000.0)) < 0.0001)
-        #expect(abs(today.estimatedCostUSD - 3.00) < 0.0001)
+        #expect(abs(today.estimatedCostUSD - 15.00) < 0.0001)
         #expect(today.activeBucketLabel == nil)
         // neon-high and neon-xhigh are merged into a single Gemini 4 Neon row
         #expect(today.models.count == 1)
@@ -255,15 +259,15 @@ struct AgyUsageTests {
         #expect(drillHour14.activeBucketLabel == "14:00–15:00")
         #expect(drillHour14.totalTokens == 8_300_000)
         #expect(drillHour14.calls == 10) // 6 Mac + 4 dev-linux
-        // Cost at hour 14: Mac (0.6M*0.5 + 5.4M*0.05 + 0.3M*3 = 0.3+0.27+0.9 = $1.47) + nas (1M*0.5 + 1M*0.05 = $0.55) = $2.02
-        #expect(abs(drillHour14.estimatedCostUSD - 2.02) < 0.0001)
+        // Cost at hour 14: Mac (0.6M*3 + 5.4M*0.15 + 0.3M*15 = 1.80+0.81+4.50 = $7.11) + nas (1M*3 + 1M*0.15 = $3.15) = $10.26
+        #expect(abs(drillHour14.estimatedCostUSD - 10.26) < 0.0001)
         #expect(drillHour14.terminals.first(where: { $0.deviceId == "mac" })?.tokens == 6_300_000)
         #expect(drillHour14.terminals.first(where: { $0.deviceId == "ssh-dev-linux" })?.tokens == 2_000_000)
 
         // 7d summary adds 2026-12-12 ($18.00 + 2M tokens); single-day drilldown isolates 2026-12-12
         let week = snapshot.summary(for: .week, now: now, calendar: utc)
         #expect(week.totalTokens == 14_500_000)
-        #expect(abs(week.estimatedCostUSD - 21.00) < 0.0001)
+        #expect(abs(week.estimatedCostUSD - 33.00) < 0.0001)
         #expect(week.dailySeries.count == 7)
         #expect(week.dailySeries.last?.label == "Today")
         let drillDec12 = snapshot.summary(for: .week, now: now, calendar: utc, selectedBucketKey: "2026-12-12")
@@ -278,7 +282,7 @@ struct AgyUsageTests {
         // 30d summary adds 2026-11-25 ($5.00 + 2M tokens) while excluding 2026-11-05
         let month = snapshot.summary(for: .month, now: now, calendar: utc)
         #expect(month.totalTokens == 16_500_000)
-        #expect(abs(month.estimatedCostUSD - 26.00) < 0.0001)
+        #expect(abs(month.estimatedCostUSD - 38.00) < 0.0001)
         #expect(month.dailySeries.count == 30)
         #expect(month.models.count == 3)
     }

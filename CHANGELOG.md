@@ -2,6 +2,11 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.6] - 2026-12-17
+
+### Fixed
+- **Gemini 4 & Claude 5.5 API Pricing Calibration**: Fixed inverted per-token pricing between flagship **Gemini 4 Neon** (`$3.00 / $0.15 / $15.00` per 1M input/cache/output) and workhorse **Gemini 4 Hydrogen** (`$1.50 / $0.075 / $7.50`), added official rates for **Gemini 4 Carbon / Argon** (`$4.00 / $0.20 / $20.00`), and aligned **Claude Opus 5.5** (`$4.00 / $0.20 / $20.00`) and **Claude Sonnet 5.5** (`$2.00 / $0.10 / $10.00`).
+
 ## [0.11.5] - 2026-12-17
 
 ### Added

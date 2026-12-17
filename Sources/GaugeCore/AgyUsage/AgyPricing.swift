@@ -20,12 +20,19 @@ public enum AgyPricing {
         let m = stripProviderPrefix(rawModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         guard !m.isEmpty else { return nil }
 
-        // Gemini family
-        if m.hasPrefix("gemini-4-neon") {
-            return Rate(input: 0.50, cacheRead: 0.05, output: 3.00)
+        // Gemini family (standard paid API rates per 1M tokens)
+        if m.hasPrefix("gemini-4-carbon") || m.hasPrefix("gemini-4-argon") {
+            return Rate(input: 4.00, cacheRead: 0.20, output: 20.00)
         }
-        if m.hasPrefix("gemini-4-hydrogen") || m.hasPrefix("gemini-4-pro")
-            || m.hasPrefix("gemini-3-pro") || m.hasPrefix("gemini-2.5-pro") || m.hasPrefix("gemini-2-5-pro") {
+        if m.hasPrefix("gemini-4-neon") {
+            return Rate(input: 3.00, cacheRead: 0.15, output: 15.00)
+        }
+        if m.hasPrefix("gemini-4-hydrogen") {
+            return Rate(input: 1.50, cacheRead: 0.075, output: 7.50)
+        }
+        if m.hasPrefix("gemini-4-pro") || m.hasPrefix("gemini-3-pro")
+            || m.hasPrefix("gemini-3.1-pro") || m.hasPrefix("gemini-3-1-pro")
+            || m.hasPrefix("gemini-2.5-pro") || m.hasPrefix("gemini-2-5-pro") {
             return Rate(input: 2.00, cacheRead: 0.20, output: 12.00)
         }
         if m.hasPrefix("gemini-") && m.contains("flash") {
@@ -37,6 +44,9 @@ public enum AgyPricing {
 
         // Claude family
         if m.hasPrefix("claude-opus") {
+            if m.hasPrefix("claude-opus-5-5") || m.hasPrefix("claude-opus-5.5") {
+                return Rate(input: 4.00, cacheRead: 0.20, output: 20.00)
+            }
             if m.hasPrefix("claude-opus-5") {
                 return Rate(input: 5.00, cacheRead: 0.50, output: 25.00)
             }
@@ -53,6 +63,9 @@ public enum AgyPricing {
             return Rate(input: 15.00, cacheRead: 1.50, output: 75.00)
         }
         if m.hasPrefix("claude-sonnet") {
+            if m.hasPrefix("claude-sonnet-5-5") || m.hasPrefix("claude-sonnet-5.5") {
+                return Rate(input: 2.00, cacheRead: 0.10, output: 10.00)
+            }
             return Rate(input: 3.00, cacheRead: 0.30, output: 15.00)
         }
         if m.hasPrefix("claude-haiku") {
