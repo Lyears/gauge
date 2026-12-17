@@ -102,11 +102,46 @@ jobs:
         with:
           name: macos-release-dist
           path: dist
+      - name: extract release notes from CHANGELOG.md
+        run: |
+          TAG="${{ needs.check.outputs.tag }}"
+          VER="${{ needs.check.outputs.version }}"
+          python3 - "$VER" "$TAG" "${{ github.repository }}" "release-notes.md" "manifest-notes.md" <<'PY'
+          import pathlib, re, subprocess, sys
+          ver, tag, repo, full_out, short_out = sys.argv[1:6]
+          cl = pathlib.Path("CHANGELOG.md")
+          section = ""
+          if cl.exists():
+              text = cl.read_text(encoding="utf-8")
+              m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+              if m:
+                  section = m.group(1).strip()
+          if section:
+              pathlib.Path(short_out).write_text(section + "\n", encoding="utf-8")
+              prev = subprocess.run(["git", "describe", "--tags", "--abbrev=0", f"{tag}^"], capture_output=True, text=True).stdout.strip()
+              body = [
+                  section,
+                  "",
+                  "### Install (macOS 13+, Apple Silicon & Intel Universal)",
+                  f"Download `Gauge-{ver}-macos-universal.dmg` (or `.zip`) below, move **Gauge.app** to `/Applications`, and on first launch run:",
+                  "",
+                  "```sh",
+                  "xattr -dr com.apple.quarantine /Applications/Gauge.app",
+                  "```",
+              ]
+              if prev:
+                  body += ["", f"**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}"]
+              pathlib.Path(full_out).write_text("\n".join(body) + "\n", encoding="utf-8")
+          PY
       - name: generate signed update manifest (if UPDATE_SIGNING_KEY set)
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           if [ -n "${UPDATE_SIGNING_KEY:-}" ]; then
+            NOTES_ARG=""
+            if [ -s manifest-notes.md ]; then
+              NOTES_ARG="--notes-file manifest-notes.md"
+            fi
             python3 scripts/generate-update-manifest.py \
               --app gauge \
               --repo "${{ github.repository }}" \
@@ -115,6 +150,7 @@ jobs:
               --bundle-id com.abcdlsj.gauge \
               --bundle-name Gauge.app \
               --min-os 13.0 \
+              $NOTES_ARG \
               --out-dir dist \
               --asset "darwin-universal=dist/Gauge-${{ needs.check.outputs.version }}-macos-universal.zip"
           else
@@ -134,42 +170,15 @@ jobs:
         run: |
           TAG="${{ needs.check.outputs.tag }}"
           VER="${{ needs.check.outputs.version }}"
-          NOTES_FILE="$(mktemp)"
-          python3 - "$VER" "$TAG" "${{ github.repository }}" "$NOTES_FILE" <<'PY'
-          import pathlib, re, subprocess, sys
-          ver, tag, repo, out = sys.argv[1:5]
-          cl = pathlib.Path("CHANGELOG.md")
-          section = ""
-          if cl.exists():
-              text = cl.read_text(encoding="utf-8")
-              m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
-              if m:
-                  section = m.group(1).strip()
-          if section:
-              prev = subprocess.run(["git", "describe", "--tags", "--abbrev=0", f"{tag}^"], capture_output=True, text=True).stdout.strip()
-              body = [
-                  section,
-                  "",
-                  "### Install (macOS 13+, Apple Silicon & Intel Universal)",
-                  f"Download `Gauge-{ver}-macos-universal.dmg` (or `.zip`) below, move **Gauge.app** to `/Applications`, and on first launch run:",
-                  "",
-                  "```sh",
-                  "xattr -dr com.apple.quarantine /Applications/Gauge.app",
-                  "```",
-              ]
-              if prev:
-                  body += ["", f"**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}"]
-              pathlib.Path(out).write_text("\n".join(body) + "\n", encoding="utf-8")
-          PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
-            if [ -s "$NOTES_FILE" ]; then
-              gh release edit "$TAG" --notes-file "$NOTES_FILE"
+            if [ -s release-notes.md ]; then
+              gh release edit "$TAG" --notes-file release-notes.md
             fi
-          elif [ -s "$NOTES_FILE" ]; then
+          elif [ -s release-notes.md ]; then
             gh release create "$TAG" dist/* \
               --title "Gauge ${VER}" \
-              --notes-file "$NOTES_FILE" \
+              --notes-file release-notes.md \
               --verify-tag
           else
             gh release create "$TAG" dist/* \

@@ -35,9 +35,9 @@ private final class UpdateRedirectDelegate: NSObject, URLSessionTaskDelegate, @u
 
 /// Seamless Ed25519-verified auto-update manager.
 public actor UpdateManager {
-    public static let appSlug = "gauge", defaultRepo = "abcdlsj/gauge"
+    public static let appSlug = "gauge", defaultRepo = "Lyears/gauge"
     public static let expectedBundleID = "com.abcdlsj.gauge", expectedBundleName = "Gauge.app"
-    public static let updatePubKeyB64 = "KmG/qVA3htcKJDfso2bwfkTXhKSUSEyNRr56eKV+iDA="
+    public static let updatePubKeyB64 = "C6ikWmbWCHuhq66nNoT47ME0gtZlWSp+ByeNB3+BTN0="
     private static let checkInterval: TimeInterval = 6 * 3600, initialDelay: TimeInterval = 20, handoffTTL: TimeInterval = 120
     private static let manualCheckCooldown: TimeInterval = 30, maxManifestBytes = 1 << 20, maxSigBytes = 4096, maxAssetBytes: Int64 = 512 << 20
 
@@ -45,13 +45,23 @@ public actor UpdateManager {
         public var currentVersion: String
         public var dataDir, cacheDir: URL
         public var enableApply: Bool
+        public var autoDownload: Bool
         public var onQuit: (@Sendable () -> Void)?
+        var targetAppOverride: String?
 
-        public init(currentVersion: String = "dev", dataDir: URL, cacheDir: URL, enableApply: Bool = true, onQuit: (@Sendable () -> Void)? = nil) {
+        public init(
+            currentVersion: String = "dev",
+            dataDir: URL,
+            cacheDir: URL,
+            enableApply: Bool = true,
+            autoDownload: Bool = true,
+            onQuit: (@Sendable () -> Void)? = nil
+        ) {
             self.currentVersion = currentVersion
             self.dataDir = dataDir
             self.cacheDir = cacheDir
             self.enableApply = enableApply
+            self.autoDownload = autoDownload
             self.onQuit = onQuit
         }
     }
@@ -73,7 +83,7 @@ public actor UpdateManager {
 
     private let repo = defaultRepo, currentRaw, manifestURL, targetApp: String
     private let currentVer: Semver?
-    private let allowLocalhost, selfUpdatable: Bool
+    private let allowLocalhost, selfUpdatable, autoDownload: Bool
     private let pubKey: Curve25519.Signing.PublicKey
     private let proxy: ProxyResolver
     private let cacheDir, handoffPath: URL
@@ -82,6 +92,7 @@ public actor UpdateManager {
     private var periodicTask: Task<Void, Never>?
     private var status: UpdateStatus
     private var etag = "", lastCheck: Date?
+    private var autoDownloadAttemptedVersion: String?
     private var selected: (version: String, platform: String, asset: PlatformAsset)?
     private var staged: (version: String, stageDir: URL, app: URL)?
     private var startupHandoff: HandoffPayload?
@@ -101,7 +112,13 @@ public actor UpdateManager {
         let rawVer = Self.debugTestEnv("GAUGE_UPDATE_CURRENT_VERSION") ?? Self.nonEmpty(config.currentVersion) ?? ""
         self.currentRaw = rawVer
         self.currentVer = Self.parseSemver(rawVer)
-        (self.targetApp, self.selfUpdatable) = config.enableApply ? Self.detectSelfAppBundle() : ("", false)
+        if let override = config.targetAppOverride {
+            self.targetApp = override
+            self.selfUpdatable = config.enableApply && !override.isEmpty
+        } else {
+            (self.targetApp, self.selfUpdatable) = config.enableApply ? Self.detectSelfAppBundle() : ("", false)
+        }
+        self.autoDownload = config.autoDownload
         self.startupHandoff = Self.consumeHandoffFile(at: self.handoffPath)
         Self.cleanupStaleStaging(in: self.cacheDir)
         self.status = UpdateStatus(current: self.currentVer.map { "\($0.0).\($0.1).\($0.2)" } ?? rawVer, state: .idle)
@@ -157,12 +174,17 @@ public actor UpdateManager {
             let url = Self.nonEmpty(manifest.release_url) ?? "https://github.com/\(repo)/releases/tag/v\(ver)"
             let resolved = latest > currentVer ? Self.resolvePlatformAsset(manifest.platforms) : nil
             selected = resolved.map { (ver, $0.0, $0.1) }
+            let canApply = resolved != nil && selfUpdatable
             status = UpdateStatus(
                 current: status.current, latest: ver, available: latest > currentVer,
                 state: latest > currentVer ? .available : .idle,
-                canApply: resolved != nil && selfUpdatable, releaseURL: url, notes: latest > currentVer ? (manifest.notes ?? "") : ""
+                canApply: canApply, releaseURL: url, notes: latest > currentVer ? (manifest.notes ?? "") : ""
             )
             onStatusChange?(status)
+            if latest > currentVer, canApply, autoDownload, let sel = selected, (manual || autoDownloadAttemptedVersion != ver) {
+                autoDownloadAttemptedVersion = ver
+                startDownload(sel, automatic: true)
+            }
         } catch {
             if status.state == .checking { setState(manual ? .error : prevState, error: manual ? error.localizedDescription : nil) }
         }
@@ -173,11 +195,16 @@ public actor UpdateManager {
         if ([.downloading, .verifying, .readyToRestart, .installing] as Set).contains(status.state) { return }
         guard status.available else { throw UpdaterError.message("no update available") }
         guard status.canApply, let sel = selected else { throw UpdaterError.message("automatic install is unavailable for this installation") }
-        setState(.downloading, progress: 0, error: "")
-        Task { [weak self] in await self?.runDownloadAndStage(sel) }
+        startDownload(sel, automatic: false)
     }
 
-    private func runDownloadAndStage(_ sel: (version: String, platform: String, asset: PlatformAsset)) async {
+    private func startDownload(_ sel: (version: String, platform: String, asset: PlatformAsset), automatic: Bool) {
+        if ([.downloading, .verifying, .readyToRestart, .installing] as Set).contains(status.state) { return }
+        setState(.downloading, progress: 0, error: "")
+        Task { [weak self] in await self?.runDownloadAndStage(sel, automatic: automatic) }
+    }
+
+    private func runDownloadAndStage(_ sel: (version: String, platform: String, asset: PlatformAsset), automatic: Bool) async {
         let stageDir = cacheDir.appendingPathComponent(sel.version)
         do {
             try Self.validateDownloadURL(sel.asset.url, repo: repo, allowLocalhost: allowLocalhost)
@@ -200,7 +227,12 @@ public actor UpdateManager {
             setState(.readyToRestart, progress: 100, error: "")
         } catch {
             try? FileManager.default.removeItem(at: stageDir)
-            setState(.error, progress: 0, error: error.localizedDescription)
+            if automatic {
+                // Keep update available for manual retry without flashing a background failure toast.
+                setState(.available, progress: 0, error: "")
+            } else {
+                setState(.error, progress: 0, error: error.localizedDescription)
+            }
         }
     }
 

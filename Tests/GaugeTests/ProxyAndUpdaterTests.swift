@@ -217,15 +217,17 @@ struct ProxyAndUpdaterTests {
             try CryptoHelper.verifyEd25519(publicKey: pub, message: Data(canonical.utf8), signatureBase64: corrupted.base64EncodedString())
         }
 
-        // Download URL allowlist enforcement
-        try UpdateManager.validateDownloadURL("https://github.com/abcdlsj/gauge/releases/download/v1.5.0/Gauge.zip")
+        // Download URL allowlist enforcement (scoped to Lyears/gauge)
+        #expect(UpdateManager.defaultRepo == "Lyears/gauge")
+        try UpdateManager.validateDownloadURL("https://github.com/Lyears/gauge/releases/download/v1.5.0/Gauge.zip")
         try UpdateManager.validateDownloadURL("https://objects.githubusercontent.com/github-production-release-asset/foo")
         try UpdateManager.validateDownloadURL("https://release-assets.githubusercontent.com/bar")
         try UpdateManager.validateDownloadURL("http://127.0.0.1:8080/latest.json", allowLocalhost: true)
 
         for untrusted in [
             "https://evil.example.com/Gauge.zip",
-            "http://github.com/abcdlsj/gauge/releases/latest/download/latest.json",
+            "http://github.com/Lyears/gauge/releases/latest/download/latest.json",
+            "https://github.com/abcdlsj/gauge/releases/download/v1.0.0/Gauge.zip",
             "https://github.com/other/repo/releases/download/v1.0.0/Gauge.zip",
             "http://127.0.0.1:8080/latest.json",
         ] {
@@ -254,7 +256,7 @@ struct ProxyAndUpdaterTests {
               "notes": "Native Swift release",
               "platforms": {
                 "darwin-universal": {
-                  "url": "https://github.com/abcdlsj/gauge/releases/download/v2.1.0/Gauge.zip",
+                  "url": "https://github.com/Lyears/gauge/releases/download/v2.1.0/Gauge.zip",
                   "signature": "\(Data(repeating: 1, count: 64).base64EncodedString())",
                   "sha256": "\(String(repeating: "0", count: 64))",
                   "size": 1024
@@ -340,6 +342,62 @@ struct ProxyAndUpdaterTests {
         let badVerStatus = await badVerUpdater.check(manual: true)
         #expect(!badVerStatus.available)
         #expect(badVerStatus.state == .idle)
+
+        // 6. Auto-download starts when canApply && autoDownload, and falls back quietly to .available on download failure
+        let autoManifestJSON = """
+            {
+              "schema_version": 1,
+              "app": "gauge",
+              "version": "2.2.0",
+              "notes": "Auto download test",
+              "platforms": {
+                "darwin-universal": {
+                  "url": "http://127.0.0.1:\(server.port)/missing-auto.zip",
+                  "signature": "\(Data(repeating: 1, count: 64).base64EncodedString())",
+                  "sha256": "\(String(repeating: "0", count: 64))",
+                  "size": 1024
+                }
+              }
+            }
+            """
+        let autoManifestData = Data(autoManifestJSON.utf8)
+        let autoSig = try priv.signature(for: autoManifestData).base64EncodedString()
+        let autoServer = try await LoopbackHTTPServer.start { req in
+            switch req.target {
+            case "/latest.json": return LoopbackResponse(body: autoManifestData)
+            case "/latest.json.sig": return LoopbackResponse(headers: ["Content-Type": "text/plain"], body: Data(autoSig.utf8))
+            default: return LoopbackResponse(statusLine: "404 Not Found", body: Data())
+            }
+        }
+        defer { autoServer.stop() }
+
+        let autoUpdater: UpdateManager = await withEnvironment([
+            "GAUGE_UPDATE_MANIFEST_URL": "http://127.0.0.1:\(autoServer.port)/latest.json",
+            "GAUGE_UPDATE_TEST_PUBKEY": pubB64,
+            "GAUGE_UPDATE_CURRENT_VERSION": nil,
+        ]) {
+            var cfg = UpdateManager.Config(currentVersion: "1.0.0", dataDir: dir, cacheDir: dir.appendingPathComponent("cache-auto"), enableApply: true, autoDownload: true)
+            cfg.targetAppOverride = "/Applications/Gauge.app"
+            return UpdateManager(config: cfg, proxy: proxy)
+        }
+        let firstAuto = await autoUpdater.check(manual: false)
+        #expect(firstAuto.available)
+        #expect(firstAuto.state == .downloading)
+        // Wait briefly for the 404 background download task to settle silently back to .available
+        for _ in 0..<40 {
+            if await autoUpdater.currentStatus().state != .downloading { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let settled = await autoUpdater.currentStatus()
+        #expect(settled.state == .available)
+        #expect(settled.error.isEmpty)
+        let dlCountAfterFirst = server.requests.filter { $0.target == "/missing-auto.zip" }.count
+        #expect(dlCountAfterFirst == 1)
+
+        // Repeated background check for same version does not re-trigger auto-download loop
+        _ = await autoUpdater.check(manual: false)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(server.requests.filter { $0.target == "/missing-auto.zip" }.count == 1)
     }
 
     @Test("UpdateManager handoff file rejects expired payloads and enforces strict single-use consumption")

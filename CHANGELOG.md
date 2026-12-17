@@ -2,6 +2,12 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.5] - 2026-12-17
+
+### Added
+- **Seamless Fork Auto-Update (`Lyears/gauge`)**: Switched the built-in Ed25519 updater from upstream to `Lyears/gauge` with its own Ed25519 release signing key and signed `latest.json` / `latest.json.sig` manifests (including changelog notes).
+- **Silent Background Auto-Download**: When a newer release is detected, Gauge automatically downloads, verifies (Ed25519 + SHA-256 + bundle signature), and stages it in the background so the top bar lights up directly with a one-click **Restart** pill (falling back quietly to **Update** without error toasts if offline).
+
 ## [0.11.4] - 2026-12-17
 
 ### Added
