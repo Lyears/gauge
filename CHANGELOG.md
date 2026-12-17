@@ -2,6 +2,14 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.4] - 2026-12-17
+
+### Added
+- **Launch at Login**: Added a **Launch at login** switch at the top of **Settings → Preferences**, backed by `LaunchAgentManager` (`~/Library/LaunchAgents/com.abcdlsj.gauge.plist`). Writes/removes the plist atomically, refuses dangling paths if the executable is missing, and falls back to `/Applications/Gauge.app` when launched from transient DMG or `AppTranslocation` mounts.
+
+### Improved
+- **Bilingual Documentation & Adaptive Artwork**: Refreshed `README.md`, added Simplified Chinese `README.zh-CN.md`, and added light/dark adaptive Hero banners and custom Bento community icon pills.
+
 ## [0.11.3] - 2026-12-16
 
 ### Fixed

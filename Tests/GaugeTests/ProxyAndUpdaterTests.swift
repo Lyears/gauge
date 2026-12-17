@@ -388,4 +388,59 @@ struct ProxyAndUpdaterTests {
         let rmStageIdx = try #require(script.range(of: #"/bin/rm -rf "$STAGE_DIR""#)?.lowerBound)
         #expect(rmStageIdx > openIdx)
     }
+
+    @Test("LaunchAgentManager enables/disables plist atomically, rejects missing executables, and ignores transient bundle paths")
+    func launchAgentManagerLifecycle() throws {
+        let dir = try makeTempDir(prefix: "launch-agent")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let agentsDir = dir.appendingPathComponent("LaunchAgents", isDirectory: true)
+        let fakeBin = dir.appendingPathComponent("Gauge", isDirectory: false)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: fakeBin)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin.path)
+
+        let mgr = LaunchAgentManager(launchAgentsDirectory: agentsDir, executablePath: fakeBin.path)
+        #expect(!mgr.isEnabled())
+
+        try mgr.setEnabled(true)
+        #expect(mgr.isEnabled())
+        let data = try Data(contentsOf: mgr.plistURL)
+        let rawPlist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        let plist = try #require(rawPlist as? [String: Any])
+        #expect(plist["Label"] as? String == LaunchAgentManager.label)
+        #expect(plist["ProgramArguments"] as? [String] == [fakeBin.path])
+        #expect(plist["RunAtLoad"] as? Bool == true)
+        #expect(plist["KeepAlive"] as? Bool == false)
+        #expect(plist["ProcessType"] as? String == "Interactive")
+
+        // Mismatched executable path reports disabled
+        let otherMgr = LaunchAgentManager(launchAgentsDirectory: agentsDir, executablePath: "/Applications/Other.app/Contents/MacOS/Other")
+        #expect(!otherMgr.isEnabled())
+
+        // Disable removes plist cleanly and is idempotent
+        try mgr.setEnabled(false)
+        #expect(!mgr.isEnabled())
+        #expect(!FileManager.default.fileExists(atPath: mgr.plistURL.path))
+        try mgr.setEnabled(false)
+
+        // Missing executable throws without creating a dangling plist
+        let missingPath = dir.appendingPathComponent("MissingGauge").path
+        let missingMgr = LaunchAgentManager(launchAgentsDirectory: agentsDir, executablePath: missingPath)
+        #expect(throws: LaunchAgentError.executableNotFound(missingPath)) {
+            try missingMgr.setEnabled(true)
+        }
+        #expect(!FileManager.default.fileExists(atPath: missingMgr.plistURL.path))
+
+        // Transient paths (mounted DMG, AppTranslocation, /tmp) fall back to /Applications/Gauge.app
+        let dmgURL = URL(fileURLWithPath: "/Volumes/Gauge 0.11.4/Gauge.app")
+        #expect(LaunchAgentManager.preferredExecutablePath(
+            bundleURL: dmgURL,
+            bundleExecutablePath: "/Volumes/Gauge 0.11.4/Gauge.app/Contents/MacOS/Gauge"
+        ) == LaunchAgentManager.defaultExecutablePath)
+        let translocatedURL = URL(fileURLWithPath: "/private/var/folders/xx/AppTranslocation/abc/d/Gauge.app")
+        #expect(LaunchAgentManager.preferredExecutablePath(
+            bundleURL: translocatedURL,
+            bundleExecutablePath: "/private/var/folders/xx/AppTranslocation/abc/d/Gauge.app/Contents/MacOS/Gauge"
+        ) == LaunchAgentManager.defaultExecutablePath)
+    }
 }

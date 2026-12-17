@@ -29,6 +29,7 @@ struct PreferencesSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            startupCard
             appearanceCard
             menuBarIconCard
             agyUsageSyncCard.id("agy-usage")
@@ -37,6 +38,7 @@ struct PreferencesSectionView: View {
             aboutCard
         }
         .onAppear {
+            appState.refreshLaunchAtLoginState()
             proxyDraft = (proxyField?.configured == true) ? (proxyField?.value ?? "") : ""
             syncAgyDrafts(from: appState.agySyncConfig)
             router.onCancelEditing = {
@@ -87,6 +89,14 @@ struct PreferencesSectionView: View {
             }.padding(.horizontal, padX).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
                 .bentoSurface(selected ? p.surface : p.surfaceSub, border: selected ? p.text : p.line, radius: 11, lineWidth: selected ? 1.5 : 1)
         }.buttonStyle(.plain)
+    }
+    private var startupCard: some View {
+        BentoCard {
+            p.switchRow("Launch at login", "Open Gauge automatically when you sign in", isOn: Binding(
+                get: { appState.launchAtLogin },
+                set: { appState.setLaunchAtLogin($0) }
+            ))
+        }
     }
     private var appearanceCard: some View {
         BentoCard(padded: true) {

@@ -21,6 +21,7 @@ public final class AppState: ObservableObject {
     @Published public private(set) var iconChoice: AppIconChoice = .gauge
     @Published public private(set) var menuBarStyle: MenuBarStyle = .iconPercent
     @Published public private(set) var usageNotificationsEnabled = true
+    @Published public private(set) var launchAtLogin = false
     @Published public private(set) var errorMessage: String?
     @Published public var isPopoverVisible = false
 
@@ -33,6 +34,7 @@ public final class AppState: ObservableObject {
     public let oauth: OAuthBroker
     public let updater: UpdateManager?
     public let agyUsageTracker: AgyUsageTracker?
+    public let launchAgent: LaunchAgentManager
 
     private var avatarMemoryCache: [String: Data] = [:]
     private var avatarLoadingKeys: Set<String> = []
@@ -47,7 +49,8 @@ public final class AppState: ObservableObject {
         engine: QuotaEngine,
         oauth: OAuthBroker,
         updater: UpdateManager? = nil,
-        agyUsage: AgyUsageTracker? = nil
+        agyUsage: AgyUsageTracker? = nil,
+        launchAgent: LaunchAgentManager = LaunchAgentManager(executablePath: LaunchAgentManager.preferredExecutablePath())
     ) {
         self.store = store
         self.deps = deps
@@ -55,6 +58,8 @@ public final class AppState: ObservableObject {
         self.oauth = oauth
         self.updater = updater
         self.agyUsageTracker = agyUsage
+        self.launchAgent = launchAgent
+        self.launchAtLogin = launchAgent.isEnabled()
         self.theme = UserDefaults.standard.string(forKey: Self.themeDefaultsKey).flatMap(AppTheme.init) ?? .system
     }
 
@@ -335,6 +340,20 @@ public final class AppState: ObservableObject {
         if enabled { QuotaAlertTracker.requestPermissionIfNeeded() }
         do { try await saveSetting(key: QuotaAlertTracker.settingKey, value: enabled ? "on" : "off") }
         catch { errorMessage = error.localizedDescription }
+    }
+
+    public func refreshLaunchAtLoginState() {
+        launchAtLogin = launchAgent.isEnabled()
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try launchAgent.setEnabled(enabled)
+            launchAtLogin = launchAgent.isEnabled()
+        } catch {
+            launchAtLogin = launchAgent.isEnabled()
+            errorMessage = error.localizedDescription
+        }
     }
 
     public func checkForUpdates() async { if let updater { updateStatus = await updater.check(manual: true) } }
