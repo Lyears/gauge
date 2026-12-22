@@ -47,13 +47,25 @@ public actor AgyLocalScanner {
 
     private static let inputTokensNeedle = Data(#""input_tokens""#.utf8)
 
-    public let brainDir: URL
+    public static func defaultBrainDirs(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
+        [
+            home.appendingPathComponent(".gemini/antigravity/brain", isDirectory: true),
+            home.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true),
+        ]
+    }
+
+    public let brainDirs: [URL]
+    public var brainDir: URL { brainDirs[0] }
     public let cacheFile: URL
     private var cache: FileCache?
 
     public init(brainDir: URL? = nil, cacheFile: URL) {
-        self.brainDir = brainDir ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".gemini/antigravity/brain", isDirectory: true)
+        self.brainDirs = brainDir.map { [$0] } ?? Self.defaultBrainDirs()
+        self.cacheFile = cacheFile
+    }
+
+    public init(brainDirs: [URL], cacheFile: URL) {
+        self.brainDirs = brainDirs.isEmpty ? Self.defaultBrainDirs() : brainDirs
         self.cacheFile = cacheFile
     }
 
@@ -67,17 +79,20 @@ public actor AgyLocalScanner {
         let fm = FileManager.default
 
         var activeKeys = Set<String>()
+        var seenPaths = Set<String>()
         var parsedFiles = 0
         var cachedFiles = 0
         var cacheDirty = false
         var mergedDays: [String: [String: AgyTokenCounts]] = [:]
         var mergedHours: [String: [String: AgyTokenCounts]] = [:]
 
-        if let convDirs = try? fm.contentsOfDirectory(
-            at: brainDir,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) {
+        for rootDir in brainDirs {
+            guard let convDirs = try? fm.contentsOfDirectory(
+                at: rootDir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
             for convDir in convDirs {
                 let transcriptURL = convDir
                     .appendingPathComponent(".system_generated", isDirectory: true)
@@ -86,10 +101,13 @@ public actor AgyLocalScanner {
                 guard let values = try? transcriptURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]),
                       values.isRegularFile == true else { continue }
 
+                let canonicalPath = transcriptURL.resolvingSymlinksInPath().path
+                guard seenPaths.insert(canonicalPath).inserted else { continue }
+
                 let mtime = values.contentModificationDate ?? now
                 let mtimeMicros = Int64((mtime.timeIntervalSince1970 * 1_000_000.0).rounded())
                 let sizeBytes = Int64(values.fileSize ?? 0)
-                let key = Self.cacheKey(for: convDir.lastPathComponent)
+                let key = Self.cacheKey(for: canonicalPath)
                 activeKeys.insert(key)
 
                 let fileDays: [String: [String: AgyTokenCounts]]

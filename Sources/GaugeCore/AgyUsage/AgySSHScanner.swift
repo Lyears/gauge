@@ -151,8 +151,10 @@ public enum AgySSHScanner {
     static let remoteCollectorScript: String = """
     import datetime, glob, json, os, re, socket, sys
 
-    brain = os.path.expanduser("~/.gemini/antigravity/brain")
-    pattern = os.path.join(brain, "*", ".system_generated", "logs", "transcript.jsonl")
+    brain_dirs = [
+        os.path.expanduser("~/.gemini/antigravity/brain"),
+        os.path.expanduser("~/.gemini/antigravity-cli/brain"),
+    ]
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     hour_cutoff = now_utc - datetime.timedelta(hours=48)
     hour_upper = now_utc + datetime.timedelta(hours=1)
@@ -185,7 +187,17 @@ public enum AgySSHScanner {
         utc_hour = dt_utc.strftime("%Y-%m-%dT%H") if (hour_cutoff <= dt_utc <= hour_upper) else None
         return local_day, utc_hour
 
-    for path in glob.glob(pattern):
+    seen_paths = set()
+    transcript_paths = []
+    for brain in brain_dirs:
+        pattern = os.path.join(brain, "*", ".system_generated", "logs", "transcript.jsonl")
+        for path in glob.glob(pattern):
+            real_path = os.path.realpath(path)
+            if real_path not in seen_paths:
+                seen_paths.add(real_path)
+                transcript_paths.append(path)
+
+    for path in transcript_paths:
         try:
             mtime = os.path.getmtime(path)
         except OSError:

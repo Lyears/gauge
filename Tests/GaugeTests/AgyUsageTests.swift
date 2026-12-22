@@ -89,6 +89,54 @@ struct AgyUsageTests {
         #expect(third.parsedFiles == 1)
         #expect(third.cachedFiles == 1)
         #expect(third.shard.days["2026-12-11"]?["claude-sonnet-4-6"] == AgyTokenCounts(input: 500, cacheRead: 1500, output: 250, calls: 1))
+
+        // Multi-root scanning: defaultBrainDirs includes both antigravity and antigravity-cli; merges & deduplicates symlinks
+        let fakeHome = root.appendingPathComponent("fake-home", isDirectory: true)
+        let defaults = AgyLocalScanner.defaultBrainDirs(home: fakeHome)
+        #expect(defaults.count == 2)
+        #expect(defaults[0].path.hasSuffix("/.gemini/antigravity/brain"))
+        #expect(defaults[1].path.hasSuffix("/.gemini/antigravity-cli/brain"))
+
+        let ideLogs = defaults[0].appendingPathComponent("conv-ide/.system_generated/logs", isDirectory: true)
+        let cliLogs = defaults[1].appendingPathComponent("conv-cli/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: ideLogs, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cliLogs, withIntermediateDirectories: true)
+        try Data(#"{"type":"PLANNER_RESPONSE","step_index":1,"model":"gemini-4-neon-high","created_at":"2026-12-11T08:00:00Z","input_tokens":1000,"cache_read_tokens":200,"output_tokens":100}"#.utf8 + Data([0x0A]))
+            .write(to: ideLogs.appendingPathComponent("transcript.jsonl"))
+        try Data(#"{"type":"PLANNER_RESPONSE","step_index":1,"model":"gemini-helium-medium","created_at":"2026-12-11T08:30:00Z","input_tokens":500,"cache_read_tokens":100,"output_tokens":50}"#.utf8 + Data([0x0A]))
+            .write(to: cliLogs.appendingPathComponent("transcript.jsonl"))
+        // Symlinked duplicate under cli brain must not double-count
+        try FileManager.default.createSymbolicLink(
+            at: defaults[1].appendingPathComponent("conv-ide-link"),
+            withDestinationURL: defaults[0].appendingPathComponent("conv-ide")
+        )
+
+        let multiScanner = AgyLocalScanner(brainDirs: defaults, cacheFile: root.appendingPathComponent("multi-cache.json"))
+        let multi = await multiScanner.scan(deviceId: "mac-local", deviceName: "Mac", calendar: utc, now: now)
+        #expect(multi.parsedFiles == 2)
+        #expect(multi.shard.days["2026-12-11"]?["gemini-4-neon-high"] == AgyTokenCounts(input: 1000, cacheRead: 200, output: 100, calls: 1))
+        #expect(multi.shard.days["2026-12-11"]?["gemini-helium-medium"] == AgyTokenCounts(input: 500, cacheRead: 100, output: 50, calls: 1))
+
+        // Remote SSH Python collector scans both ~/.gemini/antigravity/brain and ~/.gemini/antigravity-cli/brain without double-counting symlinks
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = ["-"]
+        var env = ProcessInfo.processInfo.environment
+        env["HOME"] = fakeHome.path
+        env["TZ"] = "UTC"
+        proc.environment = env
+        let inPipe = Pipe(), outPipe = Pipe()
+        proc.standardInput = inPipe
+        proc.standardOutput = outPipe
+        try proc.run()
+        inPipe.fileHandleForWriting.write(Data(AgySSHScanner.remoteCollectorScript.utf8))
+        try inPipe.fileHandleForWriting.close()
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        #expect(proc.terminationStatus == 0)
+        let remoteShard = try JSONCoding.decode(AgyUsageShard.self, from: outData)
+        #expect(remoteShard.days["2026-12-11"]?["gemini-4-neon-high"] == AgyTokenCounts(input: 1000, cacheRead: 200, output: 100, calls: 1))
+        #expect(remoteShard.days["2026-12-11"]?["gemini-helium-medium"] == AgyTokenCounts(input: 500, cacheRead: 100, output: 50, calls: 1))
     }
 
     // MARK: - 2. Antigravity SSH Auto-Discovery & Host Validation
@@ -144,8 +192,11 @@ struct AgyUsageTests {
         let rateCases: [(model: String, expected: AgyPricing.Rate?, display: String)] = [
             ("gemini-4-carbon-high", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini 4 Carbon"),
             ("gemini-4-argon", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini 4 Argon"),
+            ("gemini-pro-orchestrator-argon", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini Pro Orchestrator Argon"),
             ("gemini-4-neon-high", AgyPricing.Rate(input: 3.00, cacheRead: 0.15, output: 15.00), "Gemini 4 Neon"),
+            ("gemini-pro-orchestrator-neon", AgyPricing.Rate(input: 3.00, cacheRead: 0.15, output: 15.00), "Gemini Pro Orchestrator Neon"),
             ("gemini-4-hydrogen-tiered-xhigh", AgyPricing.Rate(input: 1.50, cacheRead: 0.075, output: 7.50), "Gemini 4 Hydrogen"),
+            ("gemini-helium-tiered-xhigh", AgyPricing.Rate(input: 1.50, cacheRead: 0.075, output: 7.50), "Gemini Helium"),
             ("gemini-3-1-pro", AgyPricing.Rate(input: 2.00, cacheRead: 0.20, output: 12.00), "Gemini 3.1 Pro"),
             ("gemini-3-flash-preview", AgyPricing.Rate(input: 0.30, cacheRead: 0.03, output: 2.50), "Gemini 3 Flash"),
             ("gemini-2.0-experimental", AgyPricing.Rate(input: 1.25, cacheRead: 0.125, output: 10.00), "Gemini 2.0 Experimental"),

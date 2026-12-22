@@ -2,6 +2,12 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.8] - 2026-12-22
+
+### Fixed
+- **Antigravity CLI (`agy`) Usage Tracking**: Added `~/.gemini/antigravity-cli/brain` alongside `~/.gemini/antigravity/brain` in both `AgyLocalScanner` and `AgySSHScanner` (with canonical realpath deduplication against symlinks), so local and remote `agy` CLI sessions are accurately counted.
+- **Helium & Orchestrator API Pricing**: Added exact standard API pricing rules for `gemini-helium` / `gemini-4-helium` (`$1.50 / $0.075 / $7.50`), `gemini-pro-orchestrator-neon` (`$3.00 / $0.15 / $15.00`), and `gemini-pro-orchestrator-argon/carbon` (`$4.00 / $0.20 / $20.00`).
+
 ## [0.11.7] - 2026-12-22
 
 ### Added
