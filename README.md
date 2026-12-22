@@ -27,14 +27,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/popover-dark.png">
-  <img src="docs/popover-light.png" width="372" alt="Gauge popover: Google AI Ultra plan, Antigravity Gemini and Claude pools with pace needles, Flow credits, Colab units, Command Code, Open Design, and interactive Antigravity Usage card">
+  <img src="docs/popover-light.png" width="372" alt="Gauge popover: Google AI Ultra plan, Antigravity Gemini and Claude pools with pace needles, Google Colab compute units with live burn rate, and interactive Antigravity Usage card">
 </picture>
 
 </div>
 
 ---
 
-Click the menu-bar icon and see everything at a glance — without opening a browser: **Antigravity** plan and model pools (`5h` / `weekly`) with expected pace markers, **multi-terminal Antigravity token usage & estimated API cost**, **Gemini CLI** calls today, **BigQuery** credit burn, **Colab** compute units, **Google Flow** video credits, **Command Code**, and **Open Design** plans.
+Click the menu-bar icon and see everything at a glance — without opening a browser: **Antigravity** plan and model pools (`5h` / `weekly`) with expected pace markers, **multi-terminal Antigravity token usage & estimated API cost**, **Google Colab** compute units & live burn rate (via one-click Google OAuth, zero browser cookies), **Gemini CLI** calls today, and **BigQuery** credit burn.
 
 > Forked from [abcdlsj/gauge](https://github.com/abcdlsj/gauge) and rewritten in pure **Swift 6** (`AppKit` + `SwiftUI`) with **zero third-party dependencies** — a single native macOS 13+ process (`~3.2 MB` universal `.dmg`, `~23 MB` RSS, zero WebKit/browser subprocesses, zero hidden-window UI timers) while preserving byte-level compatibility with existing `quota.db` and `gauge.key` data.
 
@@ -44,7 +44,9 @@ Click the menu-bar icon and see everything at a glance — without opening a bro
 - **Live Menu Bar & Pace Indicators**: Choose between `Icon`, `Bars` (dual frameless capsule tracks), or `Dial` (arc-over-icon) in the menu bar. Each periodic 40-segment meter shows a cutout **pace needle** for linear expected quota alongside compact inline deltas (`↑ +N% · ~Xh Ym` when burning ahead, `· -N%` when behind), plus deduplicated native macOS notifications on low quota, depletion, and reset.
 - **Multi-Terminal Antigravity Usage & Estimated Cost**: Incrementally scans local and auto-discovered Remote-SSH Antigravity transcripts across `Today` (24 local hourly bars), `7d`, and `30d`. Hover any bar to live-scrub Hero cost/tokens/cache plus per-terminal and per-model breakdowns with zero height jitter, or click to pin a bucket.
 - **Zero-Config Cross-Device Sync (GCS)**: Single `Cloud sync (GCS)` toggle in Preferences syncs per-device usage shards and hardware SF Symbols across Macs with automatic 3-tier auth (`local gcloud` → `LAN SSH gcloud relay` → Gauge built-in Google OAuth), cross-project existing-bucket reuse, zero-usage shard filtering, and clean remote/local cleanup when turned off.
-- **Local-First Privacy**: No backend server, no telemetry, no analytics. Sensitive values are encrypted at rest with `enc1:` AES-256-GCM before hitting SQLite.
+- **One-Click Google Colab OAuth (Zero Cookies)**: Connect Google Colab in one click via loopback PKCE OAuth — no Chrome cookie scraping, no Keychain prompts, and live display of compute units balance, hourly burn rate, and active runtimes.
+- **Seamless Signed Auto-Updates & Launch at Login**: Ed25519-verified background auto-download with one-click in-place **Restart** upgrades from `Lyears/gauge`, plus a native **Launch at login** switch in Preferences.
+- **Local-First Privacy**: No backend server, no telemetry, no analytics, no browser cookie reads. Sensitive values are encrypted at rest with `enc1:` AES-256-GCM before hitting SQLite.
 
 ## Install
 
@@ -64,12 +66,9 @@ xattr -dr com.apple.quarantine /Applications/Gauge.app
 | --- | --- | --- |
 | **Antigravity** | 5 min | Account 1: local IDE language server (`hub_<port>.json`), falling back to Cloud Code API if signed in; Accounts 2–3: Cloud Code API via Gauge OAuth |
 | **Antigravity Usage** | Synced with refresh | Local & auto-discovered Remote-SSH Antigravity conversation transcripts (`Today` 24h / `7d` / `30d`) + optional GCS shards |
+| **Google Colab** | 30 min | Built-in one-click Google OAuth (`colaboratory` scope) → `/tun/m/ccu-info` — compute units balance, hourly burn rate & active runtimes |
 | **Cloud Monitoring** | 10 min | `api/request_count` — Gemini CLI calls today (America/Los_Angeles) and paid API calls (10 m) |
 | **GCP Billing** | 6 h | BigQuery billing export, incremental over `_PARTITIONTIME` |
-| **Colab** | 30 min | `clients6.google.com` `GetUserInfo` — compute units and accelerator classes |
-| **Google Flow** | 30 min | VideoFx `GetCredits` — video credit balance and reset date |
-| **Command Code** | 5 min | `/alpha/billing/credits` — 5-hour & weekly windows, credits (settings or `~/.commandcode/auth.json`, up to 3 slots) |
-| **Open Design** | 5 min | Workspace billing preflight — Design Plan windows, USD balance (settings or `~/.amr/config.json`, up to 3 slots) |
 
 ### Multi-account Antigravity
 
@@ -112,16 +111,14 @@ Everything Gauge writes stays in that folder. Values matching token-, cookie-, k
 - Antigravity IDE discovery file `hub_*.json` (`~/.gemini/antigravity/daemon`, plus legacy paths)
 - Antigravity conversation transcripts for local usage estimation
 - `~/.config/gcloud/application_default_credentials.json` (when present)
-- Chrome `Cookies` / `Local State` (copied into a `0700` temp directory for reading, then deleted)
 
-Gauge never reads Antigravity or `agy` Keychain items or OAuth token files.
+Gauge never reads browser cookies, Chrome Keychain items, or Antigravity / `agy` Keychain & OAuth token files.
 
 ### Caveats & safety
 
-- `401` / `403` on cookie-backed collectors (Colab / Flow) records the cookie fingerprint and pauses automatic polling until Chrome rotates the cookie or you manually refresh.
-- Disabling Chrome cookies with no pasted cookie marks Colab / Flow `unconfigured` with zero network requests.
 - Loopback calls to `127.0.0.1` always bypass proxies; self-signed TLS trust is strictly scoped to `127.0.0.1`.
-- Internal endpoints (Colab / Flow) have no upstream stability guarantee.
+- Unconfigured providers stay suspended with zero background network requests.
+- Existing `quota.db` databases from earlier releases open losslessly; legacy keys remain untouched on disk.
 
 > Gauge is not affiliated with, endorsed by, or supported by Google.
 
@@ -133,6 +130,7 @@ Gauge never reads Antigravity or `agy` Keychain items or OAuth token files.
 | --- | --- |
 | Antigravity account 1 | Running IDE (no credential) → `antigravity_refresh_token` (Gauge sign-in) |
 | Antigravity accounts 2–3 | `antigravity_refresh_token_2` / `_3` (Gauge sign-in only) |
+| Google Colab | `colab_refresh_token` (Gauge one-click OAuth sign-in) |
 | GCP | `gcp_sa_json` → ADC service account → `gcp_refresh_token` → `google_refresh_token` → ADC user credentials |
 
 **Settings → Preferences → Network proxy** defaults to automatic (`HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` → macOS system proxy via `SystemConfiguration` → direct). Use `off` / `direct` to bypass system proxies, or set an explicit HTTP/SOCKS5 URL with built-in **Detect local proxy** and **Test route**. Optional `webhook_url` sends JSON alerts on state changes or threshold warnings.
@@ -142,7 +140,7 @@ Gauge never reads Antigravity or `agy` Keychain items or OAuth token files.
 Requires **macOS 13+** with Xcode or Xcode Command Line Tools (**Swift 6.0+**). Zero external packages are downloaded.
 
 ```sh
-make test                 # swift test -Xswiftc -warnings-as-errors (50 tests / 8 suites)
+make test                 # swift test -Xswiftc -warnings-as-errors (49 tests / 7 suites)
 make app                  # build/bin/Gauge.app (host arch, -Osize + strip)
 make app-universal        # build/bin/Gauge.app (arm64 + x86_64 universal)
 UNIVERSAL=1 make dist     # build/dist/Gauge-<version>-macos-universal.{dmg,zip}
@@ -175,18 +173,17 @@ git push origin main vX.Y.Z
 
 ## Architecture
 
-Gauge uses Apple system frameworks exclusively (`AppKit`, `SwiftUI`, `Foundation`, `CryptoKit`, `CommonCrypto`, `Security`, `Network`, `SystemConfiguration`, `SQLite3`, `UserNotifications`, `Darwin`):
+Gauge uses Apple system frameworks exclusively (`AppKit`, `SwiftUI`, `Foundation`, `CryptoKit`, `Security`, `Network`, `SystemConfiguration`, `SQLite3`, `UserNotifications`, `Darwin`):
 
 ```text
 Package.swift                Swift 6 package manifest (zero external dependencies)
-Sources/GaugeCore            Models · UsagePace · AES-GCM/Ed25519/RS256 Crypto · Write-through SQLite
-                             ProxyResolver · QuotaEngine · LayoutEngine · OAuthBroker · Updater · AppState
+Sources/GaugeCore            Models · UsagePace · LaunchAgentManager · AES-GCM/Ed25519/RS256 Crypto
+                             Write-through SQLite · ProxyResolver · QuotaEngine · LayoutEngine · OAuthBroker · Updater · AppState
 Sources/GaugeCore/AgyUsage   Local & Remote-SSH transcript scanners · Pricing · Zero-config GCS sync · Tracker
-Sources/GaugeProviders       Antigravity (local + cloud) · GCP Billing & Monitoring
-                             Colab · Google Flow · Command Code · Open Design · ChromeCookieReader
+Sources/GaugeProviders       Antigravity (local + cloud) · Google Colab (OAuth) · GCP Billing & Monitoring
 Sources/GaugeUI              AppKit NSStatusItem/NSPopover shell · SwiftUI Overview, Usage Card & 2-level Bento Settings
 Sources/Gauge                Accessory app entry point & update handoff lifecycle
-Tests/GaugeTests             Swift Testing unit, integration, rendering & microbenchmark suites (50 tests / 8 suites)
+Tests/GaugeTests             Swift Testing unit, integration, rendering & microbenchmark suites (49 tests / 7 suites)
 ```
 
 ## License & Credits

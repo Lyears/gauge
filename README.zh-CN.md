@@ -27,14 +27,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/popover-dark.png">
-  <img src="docs/popover-light.png" width="372" alt="Gauge 弹窗预览：Google AI Ultra 套餐、带节奏刻度的 Antigravity Gemini/Claude 配额池、Flow 积分、Colab 计算单元、Command Code、Open Design 与 Antigravity 多终端用量卡片">
+  <img src="docs/popover-light.png" width="372" alt="Gauge 弹窗预览：Google AI Ultra 套餐、带节奏刻度的 Antigravity Gemini/Claude 配额池、Google Colab 计算单元与实时消耗速率、以及 Antigravity 多终端用量卡片">
 </picture>
 
 </div>
 
 ---
 
-点击菜单栏图标，无需打开浏览器即可一眼查看所有关键配额与开销：**Antigravity** 套餐与模型池（`5 小时` / `每周`）及线性消耗节奏刻度、**多终端 Antigravity Token 用量与估算 API 费用**、**Gemini CLI** 今日调用量、**BigQuery** 账单消耗、**Colab** 计算单元、**Google Flow** 视频积分，以及 **Command Code** 与 **Open Design** 订阅状态。
+点击菜单栏图标，无需打开浏览器即可一眼查看所有关键配额与开销：**Antigravity** 套餐与模型池（`5 小时` / `每周`）及线性消耗节奏刻度、**多终端 Antigravity Token 用量与估算 API 费用**、**Google Colab** 计算单元余额与实时消耗速率（一键 Google OAuth，零浏览器 Cookie）、**Gemini CLI** 今日调用量与 **BigQuery** 账单消耗。
 
 > 基于 [abcdlsj/gauge](https://github.com/abcdlsj/gauge) Fork 并以纯 **Swift 6**（`AppKit` + `SwiftUI`）重写，**零第三方依赖** —— 单进程原生 macOS 13+ 应用（Universal `.dmg` 约 `3.2 MB`，常驻内存约 `23 MB`，无 WebKit / 浏览器子进程，收起弹窗即停止全部 UI 定时器），并与既有 `quota.db` 和 `gauge.key` 保持字节级兼容。
 
@@ -44,7 +44,9 @@
 - **实时菜单栏样式与节奏刻度**：菜单栏支持 `Icon`（纯图标）、`Bars`（双轨无框胶囊进度条）、`Dial`（圆弧包覆图标表盘）三种样式；40 格周期配额条内置线性预期**节奏指针**与行内偏差提示（超前消耗标 `↑ +N% · ~Xh Ym`，落后标 `· -N%`），并支持低配额 / 耗尽 / 周期重置的去重原生 macOS 通知。
 - **多终端 Antigravity 用量与费用估算**：增量扫描本机与自动发现的 Remote-SSH 终端 Antigravity 对话记录，支持 `Today`（24 小时分时柱图）、`7d`、`30d` 瞬时切换；悬停任意柱条实时联动刷新整张卡片的估算费用、Token 数、缓存命中率、终端与模型分布（零高度抖动），点击可固定查看。
 - **零配置跨设备云同步（GCS）**：在 **Settings → Preferences** 中仅需一个 `Cloud sync (GCS)` 开关即可在多台 Mac 间同步用量分片与硬件型号图标；内置 3 级自动鉴权（`本机 gcloud` → `局域网 SSH 主机 gcloud 中继` → `Gauge 内置 Google OAuth`），自动跨项目复用已有存储桶（绝不重复建桶），自动过滤零用量空终端，关闭开关时自动清理本机云端分片与本地缓存。
-- **本地优先与隐私加密**：无服务端、无埋点、无遥测。所有敏感凭据写入 SQLite 前均使用 `enc1:` AES-256-GCM 静态加密。
+- **Google Colab 一键 OAuth（零 Cookie）**：通过环回 PKCE OAuth 一键登录，免读 Chrome Cookie、免弹钥匙串权限，实时展示计算单元余额、每小时消耗速率与活跃实例数。
+- **静默签名自动更新与开机自启**：内置 `Lyears/gauge` Ed25519 签名校验与后台自动下载，支持顶部一键原地 `Restart` 升级；Preferences 顶部提供原生 **Launch at login** 开关。
+- **本地优先与隐私加密**：无服务端、无埋点、无遥测、不碰浏览器 Cookie。所有敏感凭据写入 SQLite 前均使用 `enc1:` AES-256-GCM 静态加密。
 
 ## 安装
 
@@ -64,12 +66,9 @@ xattr -dr com.apple.quarantine /Applications/Gauge.app
 | --- | --- | --- |
 | **Antigravity** | 5 分钟 | 账号 1：优先直连本机 IDE 语言服务（`hub_<port>.json`），离线时回退到 Gauge OAuth 的 Cloud Code API；账号 2–3：Cloud Code API |
 | **Antigravity Usage** | 随刷新同步 | 增量扫描本机与自动发现的 Remote-SSH Antigravity 对话记录（`Today` 24h / `7d` / `30d`）+ 可选 GCS 同步分片 |
+| **Google Colab** | 30 分钟 | 内置一键 Google OAuth（`colaboratory` scope）→ `/tun/m/ccu-info` — 计算单元余额、每小时消耗速率与活跃实例数 |
 | **Cloud Monitoring** | 10 分钟 | `api/request_count` — 今日 Gemini CLI 调用量（太平洋时间）与付费 API 调用量 |
 | **GCP Billing** | 6 小时 | BigQuery 账单导出表，按 `_PARTITIONTIME` 增量统计 |
-| **Colab** | 30 分钟 | `clients6.google.com` `GetUserInfo` — 计算单元与加速器类型 |
-| **Google Flow** | 30 分钟 | VideoFx `GetCredits` — 视频积分余额与重置日期 |
-| **Command Code** | 5 分钟 | `/alpha/billing/credits` — 5 小时与每周窗口、积分（设置项或 `~/.commandcode/auth.json`，最多 3 槽位） |
-| **Open Design** | 5 分钟 | 工作区计费预检 — Design Plan 窗口与美元余额（设置项或 `~/.amr/config.json`，最多 3 槽位） |
 
 ### 多账号 Antigravity
 
@@ -112,16 +111,14 @@ Gauge 产生的所有数据都保存在上述目录中。凡是 `token`、`cooki
 - Antigravity IDE 服务发现文件 `hub_*.json`（`~/.gemini/antigravity/daemon` 及旧版目录）
 - 本地 Antigravity 对话记录（用于 Token 用量统计）
 - `~/.config/gcloud/application_default_credentials.json`（如存在）
-- Chrome `Cookies` / `Local State`（复制到 `0700` 临时目录读取后立即删除）
 
-Gauge 不读取 Antigravity 或 `agy` 的系统 Keychain 条目与 OAuth token 文件。
+Gauge 不读取任何浏览器 Cookie、Chrome 钥匙串，也不读取 Antigravity 或 `agy` 的系统 Keychain 条目与 OAuth token 文件。
 
 ### 注意事项与安全边界
 
-- 基于 Cookie 的采集器（Colab / Flow）若遇到 `401` / `403`，会记录当前 Cookie 指纹并自动暂停轮询，直到 Chrome 刷新 Cookie 或手动触发刷新。
-- 关闭 Chrome Cookie 读取且未粘贴 Cookie 时，Colab / Flow 保持 `unconfigured`，零网络请求。
 - 访问 `127.0.0.1` 的本机语言服务请求始终绕过代理；自签名 TLS 信任严格限定于 `127.0.0.1`。
-- Colab / Flow 使用的内部接口不保证上游长期稳定。
+- 未配置的数据源自动挂起，后台零网络请求。
+- 旧版 `quota.db` 可无损直接升级打开，磁盘上的历史键不会被误删。
 
 > 本项目与 Google 无任何隶属、背书或官方支持关系。
 
@@ -133,6 +130,7 @@ Gauge 不读取 Antigravity 或 `agy` 的系统 Keychain 条目与 OAuth token �
 | --- | --- |
 | Antigravity 账号 1 | 运行中的 IDE（免凭据）→ `antigravity_refresh_token`（Gauge 登录） |
 | Antigravity 账号 2–3 | `antigravity_refresh_token_2` / `_3`（仅 Gauge 登录） |
+| Google Colab | `colab_refresh_token`（Gauge 内置一键 Google OAuth 登录） |
 | GCP | `gcp_sa_json` → ADC 服务账号 → `gcp_refresh_token` → `google_refresh_token` → ADC 用户凭据 |
 
 **Settings → Preferences → Network proxy** 留空即自动模式（依次读取 `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` → macOS 系统代理 `SystemConfiguration` → 直连）；填写 `off` / `direct` 强制直连，或填入显式 HTTP/SOCKS5 代理地址，内置 **Detect local proxy** 与 **Test route** 一键探测验证。另支持配置 `webhook_url` 在状态切换或达到预警阈值时发送 JSON 通知。
@@ -142,7 +140,7 @@ Gauge 不读取 Antigravity 或 `agy` 的系统 Keychain 条目与 OAuth token �
 需要 **macOS 13+** 与 Xcode 或 Xcode Command Line Tools（**Swift 6.0+**），构建过程不下载任何第三方依赖包：
 
 ```sh
-make test                 # swift test -Xswiftc -warnings-as-errors（50 项测试 / 8 个套件）
+make test                 # swift test -Xswiftc -warnings-as-errors（49 项测试 / 7 个套件）
 make app                  # 构建本机架构 build/bin/Gauge.app（-Osize + strip）
 make app-universal        # 构建 arm64 + x86_64 通用包 build/bin/Gauge.app
 UNIVERSAL=1 make dist     # 打包 build/dist/Gauge-<version>-macos-universal.{dmg,zip}
@@ -175,18 +173,17 @@ git push origin main vX.Y.Z
 
 ## 架构概览
 
-Gauge 仅使用 Apple 系统框架（`AppKit`、`SwiftUI`、`Foundation`、`CryptoKit`、`CommonCrypto`、`Security`、`Network`、`SystemConfiguration`、`SQLite3`、`UserNotifications`、`Darwin`）：
+Gauge 仅使用 Apple 系统框架（`AppKit`、`SwiftUI`、`Foundation`、`CryptoKit`、`Security`、`Network`、`SystemConfiguration`、`SQLite3`、`UserNotifications`、`Darwin`）：
 
 ```text
 Package.swift                Swift 6 包清单（零第三方依赖）
-Sources/GaugeCore            数据模型 · UsagePace · AES-GCM/Ed25519/RS256 加密 · 写穿 SQLite
-                             ProxyResolver · QuotaEngine · LayoutEngine · OAuthBroker · Updater · AppState
+Sources/GaugeCore            数据模型 · UsagePace · LaunchAgentManager · AES-GCM/Ed25519/RS256 加密
+                             写穿 SQLite · ProxyResolver · QuotaEngine · LayoutEngine · OAuthBroker · Updater · AppState
 Sources/GaugeCore/AgyUsage   本机与 Remote-SSH 对话增量扫描 · 计费表 · 零配置 GCS 云同步 · 聚合引擎
-Sources/GaugeProviders       Antigravity（本机 + 云端）· GCP 账单与监控
-                             Colab · Google Flow · Command Code · Open Design · ChromeCookieReader
+Sources/GaugeProviders       Antigravity（本机 + 云端）· Google Colab（OAuth）· GCP 账单与监控
 Sources/GaugeUI              AppKit NSStatusItem/NSPopover 壳 · SwiftUI 概览、用量卡片与两级 Bento 设置页
 Sources/Gauge                菜单栏应用入口与更新交接生命周期
-Tests/GaugeTests             Swift Testing 单测、集成测试、图标渲染与微基准测试（50 项 / 8 套件）
+Tests/GaugeTests             Swift Testing 单测、集成测试、图标渲染与微基准测试（49 项 / 7 套件）
 ```
 
 ## 开源协议与致谢

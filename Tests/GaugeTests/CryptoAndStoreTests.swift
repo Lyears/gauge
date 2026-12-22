@@ -110,6 +110,7 @@ struct CryptoAndStoreTests {
         // Sensitive key boundary: all 7 keywords encrypted vs plaintext settings
         let sensitiveKeys = [
             "antigravity_refresh_token",
+            "colab_refresh_token",
             "colab_cookie",
             "browser_cookies",
             "antigravity_client_secret",
@@ -215,6 +216,9 @@ struct CryptoAndStoreTests {
             INSERT INTO kv_store VALUES
                 ('antigravity_refresh_token', '\(sealedToken)', 1733443200),
                 ('app_icon', 'classic', 1733443200),
+                ('browser_cookies', 'chrome', 1733443200),
+                ('commandcode_api_key', 'legacy-cc', 1733443200),
+                ('opendesign_control_key', 'legacy-od', 1733443200),
                 ('antigravity_tier', 'legacy-tier', 1733443200),
                 ('antigravity_switch', '1', 1733443200),
                 ('antigravity_switch_previous_token', 'old', 1733443200),
@@ -249,13 +253,17 @@ struct CryptoAndStoreTests {
         #expect(runs[0].nextRun == nil)
         #expect(runs[0].durationMS == 123)
 
-        // 3. Retired keys deleted from both cache and SQLite, valid keys decrypted/preserved
+        // 3. Retired keys deleted from both cache and SQLite; valid & legacy provider keys decrypted/preserved untouched
         #expect(await store.get("antigravity_refresh_token") == "1//0g_persisted_token")
         #expect(await store.get("app_icon") == "classic")
+        #expect(await store.get("browser_cookies") == "chrome")
+        #expect(await store.get("commandcode_api_key") == "legacy-cc")
+        #expect(await store.get("opendesign_control_key") == "legacy-od")
+        let expectedKeys = ["antigravity_refresh_token", "app_icon", "browser_cookies", "commandcode_api_key", "opendesign_control_key"]
         let remainingKeys = await store.keys()
-        #expect(remainingKeys == ["antigravity_refresh_token", "app_icon"])
+        #expect(remainingKeys == expectedKeys)
         let diskKeys = try RawSQLite.queryStrings(path: dbPath, sql: "SELECT key FROM kv_store ORDER BY key;")
-        #expect(diskKeys == ["antigravity_refresh_token", "app_icon"])
+        #expect(diskKeys == expectedKeys)
 
         // 4. Events capped at 200 on read, and pruned in DB to 200 on addEvent
         let loadedEvents = await store.events(limit: 200)
@@ -332,17 +340,27 @@ struct CryptoAndStoreTests {
         #expect(diskMetrics == ["antigravity/gemini_models", "colab/compute_units"])
     }
 
-    @Test("SQLiteStore markProviderStatus, delete, getInt defaults, and closed handle error path")
+    @Test("SQLiteStore markProviderStatus, deleteSnapshots, delete, getInt defaults, and closed handle error path")
     func sqliteStoreStatusDeleteAndClosedError() async throws {
         let dir = try makeTempDir(prefix: "gauge-store-ops")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try SQLiteStore(path: dir.appendingPathComponent("quota.db").path, key: makeTestKey())
+        let dbPath = dir.appendingPathComponent("quota.db").path
+        let store = try SQLiteStore(path: dbPath, key: makeTestKey())
 
+        try await store.putSnapshots(provider: "antigravity", snapshots: [
+            QuotaSnapshot(provider: "antigravity", metric: "gemini_models", label: "Gemini", remaining: 80, total: 100, status: .ok),
+        ])
         try await store.putSnapshots(provider: "colab", snapshots: [
-            QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Colab", remaining: 10, total: 100, status: .ok),
+            QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Compute units", remaining: 10, total: 0, status: .ok),
         ])
         try await store.markProviderStatus(provider: "colab", status: .expiredAuth)
-        #expect(await store.snapshots().first?.status == .expiredAuth)
+        #expect(await store.snapshots().first { $0.provider == "colab" }?.status == .expiredAuth)
+
+        // deleteSnapshots removes only target provider from both memory cache and SQLite
+        try await store.deleteSnapshots(provider: "colab")
+        #expect(await store.snapshots().map(\.provider) == ["antigravity"])
+        let diskProviders = try RawSQLite.queryStrings(path: dbPath, sql: "SELECT provider FROM quota_snapshots ORDER BY provider;")
+        #expect(diskProviders == ["antigravity"])
 
         try await store.set("refresh_colab_minutes", value: " 45 ")
         #expect(await store.getInt("refresh_colab_minutes", defaultValue: 30) == 45)

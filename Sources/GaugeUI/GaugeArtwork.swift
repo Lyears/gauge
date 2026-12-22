@@ -248,9 +248,9 @@ struct SegmentedMeterBar: View {
     }
 }
 
-enum VendorGlyphKind: Sendable { case gemini, claude, commandCode, openDesign, google, gcp }
+enum VendorGlyphKind: Sendable { case gemini, claude, colab, google, gcp }
 func vendorGlyphKind(for baseID: String) -> VendorGlyphKind {
-    ["commandcode": VendorGlyphKind.commandCode, "opendesign": .openDesign, "gcp": .gcp][baseID] ?? .google
+    ["colab": VendorGlyphKind.colab, "gcp": .gcp][baseID] ?? .google
 }
 
 struct VendorGlyph: View {
@@ -275,17 +275,16 @@ struct VendorGlyph: View {
                     let rad = deg * .pi / 180.0, r: CGFloat = Int(deg) % 60 == 0 ? 9.8 : 8.2
                     ctx.stroke(Path { $0.addLines([pt(12 - cos(rad) * r, 12 - sin(rad) * r), pt(12 + cos(rad) * r, 12 + sin(rad) * r)]) }.applying(sc), with: .color(color), style: StrokeStyle(lineWidth: 2.1 * u, lineCap: .round))
                 }
-            case .commandCode:
+            case .colab:
+                // Smooth symmetric double-loop (infinity) mark matching Colab's interlocking rings
                 ctx.stroke(Path { p in
-                    p.addRect(CGRect(x: 8.5, y: 8.5, width: 7, height: 7))
-                    for (cx, cy) in [(6.0, 6.0), (18.0, 6.0), (6.0, 18.0), (18.0, 18.0)] { p.addEllipse(in: CGRect(x: cx - 2.6, y: cy - 2.6, width: 5.2, height: 5.2)) }
-                }.applying(sc), with: .color(color), style: StrokeStyle(lineWidth: 2.1 * u, lineJoin: .round))
-            case .openDesign:
-                ctx.stroke(Path(roundedRect: CGRect(x: 3, y: 3, width: 18, height: 18), cornerRadius: 6).applying(sc), with: .color(color), style: StrokeStyle(lineWidth: 2.0 * u))
-                ctx.fill(Path { p in
-                    p.addLines([pt(9.2, 8.5), pt(16.2, 11.4), pt(12.6, 12.6), pt(11.4, 16.2)])
+                    p.move(to: pt(7.6, 7.2))
+                    p.addCurve(to: pt(16.4, 16.8), control1: pt(11.3, 7.2), control2: pt(12.7, 16.8))
+                    p.addArc(center: pt(16.4, 12.0), radius: 4.8, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
+                    p.addCurve(to: pt(7.6, 16.8), control1: pt(12.7, 7.2), control2: pt(11.3, 16.8))
+                    p.addArc(center: pt(7.6, 12.0), radius: 4.8, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
                     p.closeSubpath()
-                }.applying(sc), with: .color(color))
+                }.applying(sc), with: .color(color), style: StrokeStyle(lineWidth: 2.35 * u, lineCap: .round, lineJoin: .round))
             case .google:
                 ctx.stroke(Path { p in
                     p.addArc(center: pt(12, 12), radius: 7.8, startAngle: .degrees(-38), endAngle: .degrees(0), clockwise: true)

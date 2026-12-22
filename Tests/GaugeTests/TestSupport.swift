@@ -441,24 +441,7 @@ private final class ServerBox: @unchecked Sendable {
     }
 }
 
-// MARK: - Mutable Mock Cookie Source & Counter
-
-final class MockCookieSource: BrowserCookieSource, @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: String
-
-    init(cookie: String) { self.value = cookie }
-
-    func setCookie(_ newValue: String) {
-        lock.withLock { value = newValue }
-    }
-
-    func header(domain: String, names: [String]) async throws -> String {
-        let current = lock.withLock { value }
-        guard !current.isEmpty else { throw ProviderError.notConfigured("no mock cookies") }
-        return current
-    }
-}
+// MARK: - Atomic Counter
 
 final class AtomicCounter: @unchecked Sendable {
     private let lock = NSLock()

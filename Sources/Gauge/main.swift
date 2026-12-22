@@ -25,7 +25,7 @@ final class GaugeAppDelegate: NSObject, NSApplicationDelegate {
             let key = try KeyStore.loadKey(at: dataDir.appendingPathComponent("gauge.key"))
             let store = try SQLiteStore(path: isScreenshot ? ":memory:" : dataDir.appendingPathComponent("quota.db").path, key: key)
             let proxy = ProxyResolver(store: store)
-            let deps = ProviderDeps(store: store, proxy: proxy, browserCookies: ChromeCookieReader())
+            let deps = ProviderDeps(store: store, proxy: proxy)
             let engine = QuotaEngine(store: store, deps: deps, providers: isScreenshot ? [] : ProviderRegistry.allProviders())
             let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
             let updater = UpdateManager(config: .init(currentVersion: version, dataDir: dataDir, cacheDir: cacheDir, enableApply: !isScreenshot) { Task { @MainActor in NSApp.terminate(nil) } }, proxy: proxy)
@@ -88,18 +88,17 @@ final class GaugeAppDelegate: NSObject, NSApplicationDelegate {
         let now = Date(), t = now.addingTimeInterval(-60)
         let s: (String, Double, TimeInterval) -> QuotaSeries = { QuotaSeries(label: $0, remaining: $1, total: 100, unit: "%", resetAt: now.addingTimeInterval($2)) }
         await deps.setAccounts([QuotaAccount(slot: 1, email: "demo@example.com", name: "Gauge Demo", tier: "Ultra 5x", primary: true, oauth: true, ideEmail: "demo@example.com", signInEmail: "demo@example.com", ideUp: true)])
+        let colabRefresh = "screenshot-preview-colab-token"
+        try? await store.set(ColabConstants.refreshKey, value: colabRefresh)
+        await deps.rememberColabAccount(QuotaAccount(email: "demo@example.com", name: "Gauge Demo"), refreshToken: colabRefresh)
         let fixtures: [(String, [QuotaSnapshot])] = [
             ("antigravity", [
                 QuotaSnapshot(provider: "antigravity", metric: "gemini_models", label: "Antigravity · Gemini", remaining: 100, total: 100, unit: "%", series: [s("5-hour", 100, 17340), s("weekly", 100, 601200)], status: .ok, updatedAt: t),
                 QuotaSnapshot(provider: "antigravity", metric: "claude_models", label: "Antigravity · Claude & GPT", remaining: 100, total: 100, unit: "%", series: [s("5-hour", 100, 17700), s("weekly", 100, 601200)], status: .ok, updatedAt: t),
             ]),
-            ("google-flow", [QuotaSnapshot(provider: "google-flow", metric: "flow_credits", label: "Flow credits", remaining: 10050, total: 12000, unit: "credits", account: "demo@example.com", resetAt: now.addingTimeInterval(2458800), status: .ok, updatedAt: t)]),
-            ("colab", [QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Colab", remaining: 1042, total: 1200, unit: "units", account: "demo@example.com", status: .ok, updatedAt: t)]),
-            ("commandcode", [
-                QuotaSnapshot(provider: "commandcode", metric: "plan", label: "Plan", remaining: 60, total: 100, unit: "%", series: [s("5-hour", 95, 480), s("Weekly", 60, 72120)], status: .ok, updatedAt: t),
-                QuotaSnapshot(provider: "commandcode", metric: "credits", label: "Credits", remaining: 41.3, total: 100, unit: "credits", status: .ok, updatedAt: t),
+            ("colab", [
+                QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Compute units", remaining: 1042, total: 0, unit: "units", note: "1.96/hr · 1 active", account: "demo@example.com", status: .ok, updatedAt: t),
             ]),
-            ("opendesign", [QuotaSnapshot(provider: "opendesign", metric: "plan", label: "Plan", remaining: 84, total: 100, unit: "%", account: "lisongjianshuai", series: [s("5-hour", 100, 600), s("Weekly", 84, 83400)], status: .ok, updatedAt: t)]),
         ]
         for (prov, list) in fixtures {
             try? await store.putSnapshots(provider: prov, snapshots: list)

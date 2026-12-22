@@ -123,60 +123,126 @@ struct EngineLayoutOAuthTests {
 
     // MARK: - LayoutBuilder & StoredLayout.validated()
 
-    @Test("LayoutBuilder splits Google accounts with Tier titles, merges or isolates flow-colab, and hides other_models by default")
-    func layoutBuilderMultiAccountAndFlowColab() throws {
+    @Test("LayoutBuilder builds standalone Colab group, splits Google accounts, and ignores legacy DB leftovers")
+    func layoutBuilderStandaloneColabAndLegacyCompat() async throws {
         let accounts = [
             QuotaAccount(slot: 1, email: "alice@example.com", name: "Alice", tier: "Ultra 20x", primary: true),
             QuotaAccount(slot: 2, email: "bob@example.com", name: "Bob", tier: "Pro", oauth: true),
         ]
         let providers = [
             ProviderMeta(name: "antigravity", title: "Antigravity", intervalSeconds: 300),
-            ProviderMeta(name: "google-flow", title: "Google Flow", intervalSeconds: 1800),
-            ProviderMeta(name: "colab", title: "Colab", intervalSeconds: 1800),
+            ProviderMeta(name: "colab", title: "Google Colab", intervalSeconds: 1800),
+            ProviderMeta(name: "gcp-monitoring", title: "GCP Monitoring", intervalSeconds: 600),
+            ProviderMeta(name: "gcp-billing", title: "GCP Billing", intervalSeconds: 3600),
         ]
-
-        // Case A: Flow matches Alice (slot 1), Colab matches Bob (slot 2) -> both merged, NO standalone flow-colab
-        let mergedSnaps = [
+        let snaps = [
             QuotaSnapshot(provider: "antigravity", metric: "gemini_models", label: "Gemini", remaining: 80, total: 100),
             QuotaSnapshot(provider: "antigravity", metric: "other_models", label: "Other", remaining: 50, total: 100),
             QuotaSnapshot(provider: "antigravity", metric: "gemini_models@2", label: "Gemini", remaining: 90, total: 100, account: "bob@example.com"),
-            QuotaSnapshot(provider: "google-flow", metric: "flow_credits", label: "Flow", remaining: 500, total: 1000, account: "alice@example.com"),
-            QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Colab", remaining: 40, total: 100, account: "bob@example.com"),
+            QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Compute units", remaining: 40, total: 0, unit: "units", note: "1.96/hr · 1 active", account: "charlie@example.com"),
         ]
-        let mergedLayout = LayoutBuilder.build(snapshots: mergedSnaps, accounts: accounts, providers: providers, storeSnapshot: [:])
-        let g1 = try #require(mergedLayout.first { $0.id == "google" })
-        let g2 = try #require(mergedLayout.first { $0.id == "google-2" })
-        #expect(g1.title == "Google AI Ultra")
-        #expect(g1.detail == "Ultra 20x")
-        #expect(g1.providers == ["antigravity", "google-flow"])
-        #expect(g2.title == "Google AI Pro")
-        #expect(g2.providers == ["antigravity", "colab"])
-        #expect(!mergedLayout.contains { $0.id == LayoutBuilder.sessionGroupID })
-
-        // antigravity/other_models is hidden by default when no StoredLayout exists
-        let otherItem = try #require(g1.items.first { $0.id == "antigravity/other_models" })
-        let geminiItem = try #require(g1.items.first { $0.id == "antigravity/gemini_models" })
-        #expect(otherItem.hidden == true)
-        #expect(geminiItem.hidden == false)
-
-        // Case B: Flow belongs to unmatched charlie@example.com -> standalone flow-colab group created
-        let splitSnaps = [
-            QuotaSnapshot(provider: "antigravity", metric: "gemini_models", label: "Gemini", remaining: 80, total: 100),
-            QuotaSnapshot(provider: "google-flow", metric: "flow_credits", label: "Flow", remaining: 500, total: 1000, account: "charlie@example.com"),
-            QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Colab", remaining: 40, total: 100, account: "alice@example.com"),
-        ]
-        let sessionIdentity = try JSONCoding.encodeString(
+        let colabIdentity = try JSONCoding.encodeString(
             StoredIdentity(account: QuotaAccount(email: "charlie@example.com", name: "Charlie", picture: "data:image/png;base64,AA=="), fp: "fp")
         )
-        let splitLayout = LayoutBuilder.build(
-            snapshots: splitSnaps, accounts: accounts, providers: providers,
-            storeSnapshot: [AntigravityConstants.sessionAccountKey(provider: "google-flow"): sessionIdentity]
+
+        // 1. Signed-in Colab populates email/accountName/hasPicture/avatarSlotKey; Google accounts stay isolated
+        let signedInLayout = LayoutBuilder.build(
+            snapshots: snaps, accounts: accounts, providers: providers,
+            storeSnapshot: [
+                ColabConstants.refreshKey: "1//0g_colab",
+                ColabConstants.accountKey: colabIdentity,
+                "browser_cookies": "chrome",
+                "commandcode_api_key": "legacy-cc",
+                "opendesign_control_key": "legacy-od",
+                "flow_cookie": "SID=legacy",
+            ]
         )
-        let standalone = try #require(splitLayout.first { $0.id == LayoutBuilder.sessionGroupID })
-        #expect(standalone.title == "Flow & Colab")
-        #expect(standalone.providers == ["google-flow"])
-        #expect(standalone.email == "charlie@example.com")
-        #expect(standalone.avatarSlotKey == AntigravityConstants.sessionAvatarSlot)
+        #expect(signedInLayout.map(\.id) == ["google", "google-2", "colab", "gcp"])
+        let g1 = try #require(signedInLayout.first { $0.id == "google" })
+        let g2 = try #require(signedInLayout.first { $0.id == "google-2" })
+        let colab = try #require(signedInLayout.first { $0.id == "colab" })
+        #expect(g1.title == "Google AI Ultra")
+        #expect(g1.detail == "Ultra 20x")
+        #expect(g1.providers == ["antigravity"])
+        #expect(g2.title == "Google AI Pro")
+        #expect(g2.providers == ["antigravity"])
+        #expect(colab.title == "Google Colab")
+        #expect(colab.providers == ["colab"])
+        #expect(colab.email == "charlie@example.com")
+        #expect(colab.accountName == "Charlie")
+        #expect(colab.hasPicture == true)
+        #expect(colab.avatarSlotKey == ColabConstants.avatarSlotKey)
+        #expect(colab.items.first?.label == "Compute units")
+
+        // antigravity/other_models is hidden by default when no StoredLayout exists
+        #expect(g1.items.first { $0.id == "antigravity/other_models" }?.hidden == true)
+        #expect(g1.items.first { $0.id == "antigravity/gemini_models" }?.hidden == false)
+
+        // 2. Without colab_refresh_token, colab identity fields stay empty even if colab_account lingers
+        let legacyStoredLayout = try JSONCoding.encodeString(StoredLayout(groups: [
+            StoredGroup(id: "flow-colab", hidden: false, items: []),
+            StoredGroup(id: "commandcode", hidden: false, items: []),
+            StoredGroup(id: "opendesign", hidden: false, items: []),
+            StoredGroup(id: "colab", hidden: false, items: []),
+        ]))
+        let signedOutLayout = LayoutBuilder.build(
+            snapshots: snaps, accounts: accounts, providers: providers,
+            storeSnapshot: [
+                ColabConstants.accountKey: colabIdentity,
+                LayoutBuilder.layoutKey: legacyStoredLayout,
+            ]
+        )
+        #expect(signedOutLayout.map(\.id) == ["colab", "google", "google-2", "gcp"])
+        let signedOutColab = try #require(signedOutLayout.first { $0.id == "colab" })
+        #expect(signedOutColab.email.isEmpty)
+        #expect(signedOutColab.accountName.isEmpty)
+        #expect(signedOutColab.hasPicture == false)
+        #expect(signedOutColab.avatarSlotKey.isEmpty)
+
+        // 3. SettingsCatalog exposes only the 4 slimmed sections and ignores legacy keys
+        let sections = SettingsCatalog.buildSections(storeSnapshot: ["browser_cookies": "chrome", "commandcode_api_key": "legacy"])
+        #expect(sections.map(\.id) == ["google", "colab", "gcp", "general"])
+        #expect(sections.first { $0.id == "google" }?.fields.map(\.spec.key) == ["refresh_antigravity_minutes"])
+        #expect(sections.first { $0.id == "colab" }?.fields.map(\.spec.key) == ["refresh_colab_minutes"])
+        #expect(sections.first { $0.id == "colab" }?.fields.first?.spec.minValue == 30)
+        #expect(SettingsCatalog.fieldSpec(for: "browser_cookies") == nil)
+
+        // 4. QuotaEngine.overview filters unregistered legacy providers AND legacy cookie-era colab snapshots (when no colab_refresh_token) without deleting them from SQLite
+        let dir = try makeTempDir(prefix: "gauge-legacy-overview")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try await makeTestStore(in: dir)
+        defer { Task { await store.close() } }
+        try await store.set("empty_setting", value: "")
+        try await store.putSnapshots(provider: "commandcode", snapshots: [
+            QuotaSnapshot(provider: "commandcode", metric: "plan", label: "Plan", remaining: 50, total: 100),
+        ])
+        try await store.putSnapshots(provider: "colab", snapshots: [
+            QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Compute units", remaining: 12, total: 0, unit: "units"),
+        ])
+        try await store.putRun(ProviderRunState(provider: "commandcode", status: .ok))
+        try await store.putRun(ProviderRunState(provider: "colab", status: .ok))
+
+        let colabStub = StubProvider(name: "colab", defaultInterval: 1800) { _, _ in [] }
+        let deps = ProviderDeps(store: store)
+        let activeEngine = QuotaEngine(store: store, deps: deps, providers: [colabStub])
+
+        // Without colab_refresh_token, legacy colab snapshot is hidden in memory but preserved on disk
+        let unsignedOv = await activeEngine.overview()
+        #expect(unsignedOv.quotas.isEmpty)
+        #expect(unsignedOv.runs.map(\.provider) == ["colab"])
+        #expect(unsignedOv.settings["empty_setting"] == false)
+        #expect(unsignedOv.settings[ProxyResolver.proxySettingKey] == true)
+        #expect(await store.snapshots().map(\.provider).sorted() == ["colab", "commandcode"], "Legacy rows must remain untouched in DB")
+
+        // With colab_refresh_token present, registered colab snapshot becomes visible while commandcode stays filtered
+        try await store.set(ColabConstants.refreshKey, value: "1//0g_colab")
+        let signedOv = await activeEngine.overview()
+        #expect(signedOv.quotas.map(\.provider) == ["colab"])
+        #expect(signedOv.runs.map(\.provider) == ["colab"])
+
+        // Screenshot mode (providers: []) keeps all seeded snapshots
+        let screenshotEngine = QuotaEngine(store: store, deps: deps, providers: [])
+        #expect(await screenshotEngine.overview().quotas.count == 2)
     }
 
     @Test("StoredLayout.validated enforces 50-group/200-item caps, deduplicates IDs, and drops malformed entries")
@@ -270,8 +336,192 @@ struct EngineLayoutOAuthTests {
 
             // 4. Verify token & account persisted and succeeded state emitted
             #expect(await store.get(AntigravityConstants.refreshKey(slot: 1)) == "1//0g_pkce_ok")
-            #expect(stateWaiter.sawSucceeded(email: "alice@example.com", slot: 1))
+            #expect(stateWaiter.sawSucceeded(email: "alice@example.com", target: .antigravity(slot: 1)))
         }
+    }
+
+    @Test("OAuthBroker completes Colab PKCE S256 callback end-to-end and AppState.signOutColab clears state")
+    func oauthBrokerColabPKCEAndSignOut() async throws {
+        let dir = try makeTempDir(prefix: "gauge-oauth-colab")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let capturedVerifier = LockedOptional<String>()
+        let capturedClientID = LockedOptional<String>()
+        let stateWaiter = FlowStateWaiter()
+
+        try await withMockHTTP(handler: { req in
+            let host = req.url.host?.lowercased() ?? ""
+            if host == "oauth2.googleapis.com" {
+                let form = String(decoding: req.body, as: UTF8.self)
+                let items = URLComponents(string: "http://x?\(form)")?.queryItems ?? []
+                if let v = items.first(where: { $0.name == "code_verifier" })?.value { capturedVerifier.set(v) }
+                if let c = items.first(where: { $0.name == "client_id" })?.value { capturedClientID.set(c) }
+                return MockHTTPResponse(json: #"{"refresh_token":"1//0g_colab_pkce","access_token":"ya29.colab_pkce","expires_in":3600}"#)
+            }
+            if host == "www.googleapis.com" && req.url.path.contains("userinfo") {
+                return MockHTTPResponse(json: #"{"email":"colab@example.com","name":"Colab Dev","picture":""}"#)
+            }
+            return MockHTTPResponse(statusCode: 404, json: "{}")
+        }) {
+            let store = try await makeTestStore(in: dir)
+            defer { Task { await store.close() } }
+            let deps = ProviderDeps(store: store)
+            let engine = QuotaEngine(store: store, deps: deps, providers: [])
+            let broker = OAuthBroker(store: store, deps: deps, engine: engine) { state in
+                stateWaiter.record(state)
+            }
+            defer { Task { await broker.cancel() } }
+
+            let (authURL, state) = try await broker.start(target: .colab)
+            let comps = try #require(URLComponents(url: authURL, resolvingAgainstBaseURL: false))
+            let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, latest in latest })
+            #expect(q["client_id"] == ColabConstants.clientID)
+            #expect(q["scope"]?.contains("https://www.googleapis.com/auth/colaboratory") == true)
+            let challenge = try #require(q["code_challenge"])
+            let redirectURI = try #require(q["redirect_uri"])
+
+            let callbackURL = try #require(URL(string: "\(redirectURI)?code=colab_code_456&state=\(state)"))
+            let (htmlData, httpResp) = try await deps.localDirectSession().data(from: callbackURL)
+            #expect((httpResp as? HTTPURLResponse)?.statusCode == 200)
+            #expect(String(decoding: htmlData, as: UTF8.self).contains("Google Colab connected"))
+
+            let verifier = try #require(capturedVerifier.get())
+            #expect(CryptoHelper.base64URLEncode(Data(SHA256.hash(data: Data(verifier.utf8)))) == challenge)
+            #expect(capturedClientID.get() == ColabConstants.clientID)
+            #expect(await store.get(ColabConstants.refreshKey) == "1//0g_colab_pkce")
+            #expect(await deps.colabIdentity().email == "colab@example.com")
+            #expect(stateWaiter.sawSucceeded(email: "colab@example.com", target: .colab))
+
+            // rememberColabAccount with empty email removes accountKey
+            await deps.rememberColabAccount(QuotaAccount(), refreshToken: "1//0g_colab_pkce")
+            #expect(await store.get(ColabConstants.accountKey) == nil)
+            await deps.rememberColabAccount(QuotaAccount(email: "colab@example.com", name: "Colab Dev"), refreshToken: "1//0g_colab_pkce")
+            #expect(await store.get(ColabConstants.accountKey) != nil)
+
+            // Seed a colab snapshot and sign out via AppState.signOutColab()
+            try await store.putSnapshots(provider: "colab", snapshots: [
+                QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Compute units", remaining: 50, total: 0, unit: "units"),
+            ])
+            let appState = await MainActor.run { AppState(store: store, deps: deps, engine: engine, oauth: broker) }
+            try await appState.signOutColab()
+            #expect(await store.get(ColabConstants.refreshKey) == nil)
+            #expect(await store.get(ColabConstants.accountKey) == nil)
+            #expect(await store.snapshots().filter { $0.provider == "colab" }.isEmpty)
+        }
+    }
+
+    @Test("OAuthBroker isolates switched sessions, ignores mismatched state, and handles Colab callback failures")
+    func oauthBrokerSessionIsolationAndFailurePaths() async throws {
+        let dir = try makeTempDir(prefix: "gauge-oauth-iso")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tokenMode = LockedOptional<String>()
+        let stateWaiter = FlowStateWaiter()
+
+        try await withMockHTTP(handler: { req in
+            let host = req.url.host?.lowercased() ?? ""
+            if host == "oauth2.googleapis.com" {
+                if tokenMode.get() == "missing-refresh" {
+                    return MockHTTPResponse(json: #"{"access_token":"ya29.only_access","expires_in":3600}"#)
+                }
+                return MockHTTPResponse(json: #"{"refresh_token":"1//0g_switched","access_token":"ya29.sw","expires_in":3600}"#)
+            }
+            if host == "www.googleapis.com" && req.url.path.contains("userinfo") {
+                return MockHTTPResponse(json: #"{"email":"switch@example.com","name":"Switch","picture":""}"#)
+            }
+            return MockHTTPResponse(statusCode: 404, json: "{}")
+        }) {
+            let store = try await makeTestStore(in: dir)
+            defer { Task { await store.close() } }
+            let deps = ProviderDeps(store: store)
+            let engine = QuotaEngine(store: store, deps: deps, providers: [])
+            let broker = OAuthBroker(store: store, deps: deps, engine: engine) { state in
+                stateWaiter.record(state)
+            }
+            defer { Task { await broker.cancel() } }
+
+            // 1. Start .colab then immediately switch to .antigravity(slot: 1)
+            let (colabURL, colabState) = try await broker.start(target: .colab)
+            let (agURL, agState) = try await broker.start(target: .antigravity(slot: 1))
+            let colabRedirect = try #require(URLComponents(url: colabURL, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "redirect_uri" }?.value)
+            let agRedirect = try #require(URLComponents(url: agURL, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "redirect_uri" }?.value)
+            #expect(colabRedirect != agRedirect)
+
+            // Mismatched state (even with error=access_denied) returns 400 and must NOT kill the active .antigravity session
+            let rogueURL = try #require(URL(string: "\(agRedirect)?state=\(colabState)&error=access_denied"))
+            let (_, rogueResp) = try await deps.localDirectSession().data(from: rogueURL)
+            #expect((rogueResp as? HTTPURLResponse)?.statusCode == 400)
+            #expect(!stateWaiter.sawFailed())
+
+            // Real .antigravity callback still completes cleanly on the surviving listener
+            let realAG = try #require(URL(string: "\(agRedirect)?code=ag_ok&state=\(agState)"))
+            let (_, agResp) = try await deps.localDirectSession().data(from: realAG)
+            #expect((agResp as? HTTPURLResponse)?.statusCode == 200)
+            #expect(stateWaiter.sawSucceeded(email: "switch@example.com", target: .antigravity(slot: 1)))
+
+            // 2. Colab callback with error=access_denied transitions to .failed
+            stateWaiter.clear()
+            let (deniedURL, deniedState) = try await broker.start(target: .colab)
+            let deniedRedirect = try #require(URLComponents(url: deniedURL, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "redirect_uri" }?.value)
+            let (_, deniedResp) = try await deps.localDirectSession().data(from: try #require(URL(string: "\(deniedRedirect)?state=\(deniedState)&error=access_denied")))
+            #expect((deniedResp as? HTTPURLResponse)?.statusCode == 200)
+            #expect(stateWaiter.sawFailed(containing: "cancelled"))
+
+            // 3. Colab callback where token response omits refresh_token transitions to .failed without saving credentials
+            stateWaiter.clear()
+            tokenMode.set("missing-refresh")
+            let (noRefURL, noRefState) = try await broker.start(target: .colab)
+            let noRefRedirect = try #require(URLComponents(url: noRefURL, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "redirect_uri" }?.value)
+            let (_, noRefResp) = try await deps.localDirectSession().data(from: try #require(URL(string: "\(noRefRedirect)?code=c1&state=\(noRefState)")))
+            #expect((noRefResp as? HTTPURLResponse)?.statusCode == 200)
+            #expect(stateWaiter.sawFailed(containing: "Token exchange failed"))
+            #expect(await store.get(ColabConstants.refreshKey) == nil)
+        }
+    }
+
+    @Test("AppState.signOutColab invalidates in-flight Colab collection so stale snapshots cannot overwrite unconfigured state")
+    func signOutColabDiscardsInFlightRun() async throws {
+        let dir = try makeTempDir(prefix: "gauge-signout-race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try await makeTestStore(in: dir)
+        defer { Task { await store.close() } }
+        try await store.set(ColabConstants.refreshKey, value: "1//0g_colab_race")
+
+        let entered = AsyncSignal()
+        let release = AsyncSignal()
+        let colabStub = StubProvider(name: "colab", defaultInterval: 1800) { attempt, _ in
+            if attempt == 1 {
+                await entered.signal()
+                await release.wait()
+                return [QuotaSnapshot(provider: "colab", metric: "compute_units", label: "Compute units", remaining: 99, total: 0, unit: "units", status: .ok)]
+            }
+            throw ProviderError.notConfigured("signed out")
+        }
+
+        let deps = ProviderDeps(store: store)
+        let engine = QuotaEngine(store: store, deps: deps, providers: [colabStub])
+        let broker = OAuthBroker(store: store, deps: deps, engine: engine)
+        let appState = await MainActor.run { AppState(store: store, deps: deps, engine: engine, oauth: broker) }
+
+        // Kick off in-flight collection and wait until it is inside collect()
+        let inFlightTask = Task { await engine.runOnce(name: "colab", manual: false) }
+        await entered.wait()
+
+        // Sign out while the first run is still in flight
+        try await appState.signOutColab()
+
+        // Unblock the stale run and wait for it to settle
+        await release.signal()
+        _ = await inFlightTask.value
+
+        // Stale snapshot must be discarded; both DB and overview remain unconfigured with zero Colab snapshots
+        #expect(await store.get(ColabConstants.refreshKey) == nil)
+        #expect(await store.snapshots().filter { $0.provider == "colab" }.isEmpty)
+        let run = try #require(await store.runs().first { $0.provider == "colab" })
+        #expect(run.status == .unconfigured)
+        let ov = await engine.overview()
+        #expect(ov.quotas.filter { $0.provider == "colab" }.isEmpty)
+        #expect(ov.runs.first { $0.provider == "colab" }?.status == .unconfigured)
     }
 
     @Test("OAuthBroker.placeSignIn protects IDE slot 1 from being overwritten by another account")
@@ -397,12 +647,36 @@ private final class FlowStateWaiter: @unchecked Sendable {
     private let lock = NSLock()
     private var states: [OAuthFlowState] = []
     func record(_ s: OAuthFlowState) { lock.withLock { states.append(s) } }
-    func sawSucceeded(email: String, slot: Int) -> Bool {
+    func clear() { lock.withLock { states.removeAll() } }
+    func sawSucceeded(email: String, target: OAuthTarget) -> Bool {
         lock.withLock {
             states.contains {
-                if case .succeeded(let s, let e, _) = $0 { return s == slot && e == email }
+                if case .succeeded(let t, let e, _) = $0 { return t == target && e == email }
                 return false
             }
         }
+    }
+    func sawFailed(containing substring: String? = nil) -> Bool {
+        lock.withLock {
+            states.contains {
+                guard case .failed(let msg) = $0 else { return false }
+                return substring.map { msg.localizedCaseInsensitiveContains($0) } ?? true
+            }
+        }
+    }
+}
+
+private actor AsyncSignal {
+    private var fired = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func signal() {
+        fired = true
+        let list = waiters
+        waiters.removeAll()
+        list.forEach { $0.resume() }
+    }
+    func wait() async {
+        guard !fired else { return }
+        await withCheckedContinuation { waiters.append($0) }
     }
 }

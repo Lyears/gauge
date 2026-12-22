@@ -13,7 +13,8 @@ public actor OAuthBroker {
     private var onStateChange: (@Sendable (OAuthFlowState) -> Void)?
     private var listener: NWListener?
     private var timeoutTask: Task<Void, Never>?
-    private var pending: [String: (verifier: String, redirectURI: String, slot: Int, expiresAt: Date)] = [:]
+    private var activeSessionID: UInt64 = 0
+    private var pending: [String: (verifier: String, redirectURI: String, target: OAuthTarget, sessionID: UInt64, expiresAt: Date)] = [:]
     private let queue = DispatchQueue(label: "com.abcdlsj.gauge.oauth")
 
     public init(store: any QuotaStore, deps: ProviderDeps, engine: QuotaEngine, onStateChange: (@Sendable (OAuthFlowState) -> Void)? = nil) {
@@ -25,57 +26,89 @@ public actor OAuthBroker {
 
     public func setOnStateChange(_ handler: (@Sendable (OAuthFlowState) -> Void)?) { self.onStateChange = handler }
 
-    /// Starts an ephemeral loopback listener and returns the Google OAuth2 consent URL.
+    /// Starts an ephemeral loopback listener for an Antigravity slot and returns the Google OAuth2 consent URL.
     public func start(slot requestedSlot: Int = 1) async throws -> (url: URL, state: String) {
-        cancel()
-        let slot = (1...AntigravityConstants.maxAccounts).contains(requestedSlot) ? requestedSlot : 1
+        try await start(target: .antigravity(slot: requestedSlot))
+    }
+
+    /// Starts an ephemeral loopback listener for the requested OAuthTarget and returns the Google OAuth2 consent URL.
+    public func start(target requestedTarget: OAuthTarget) async throws -> (url: URL, state: String) {
+        activeSessionID &+= 1
+        let sessionID = activeSessionID
+        shutdownListener()
+
+        let target: OAuthTarget
+        let clientID: String
+        let scopes: [String]
+        switch requestedTarget {
+        case .antigravity(let requestedSlot):
+            let slot = (1...AntigravityConstants.maxAccounts).contains(requestedSlot) ? requestedSlot : 1
+            target = .antigravity(slot: slot)
+            clientID = await deps.settingDefault("antigravity_client_id", default: AntigravityConstants.clientID)
+            scopes = AntigravityConstants.scopes
+        case .colab:
+            target = .colab
+            clientID = await deps.settingDefault("colab_client_id", default: ColabConstants.clientID)
+            scopes = ColabConstants.scopes
+        }
+        guard activeSessionID == sessionID else { throw CancellationError() }
+
         let verifier = try CryptoHelper.randomBase64URL(byteCount: 32)
         let state = try CryptoHelper.randomBase64URL(byteCount: 16)
         let challenge = CryptoHelper.base64URLEncode(Data(SHA256.hash(data: Data(verifier.utf8))))
-        let port = try await startLoopbackListener()
-        let redirect = "http://127.0.0.1:\(port)/oauth-callback"
-        pending[state] = (verifier, redirect, slot, Date().addingTimeInterval(Self.stateTTL))
+        let (nwListener, port) = try await startLoopbackListener()
+        guard activeSessionID == sessionID else {
+            nwListener.cancel()
+            throw CancellationError()
+        }
 
-        let clientID = await deps.settingDefault("antigravity_client_id", default: AntigravityConstants.clientID)
+        let redirect = "http://127.0.0.1:\(port)/oauth-callback"
         var comps = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
         comps.queryItems = [
             ("client_id", clientID), ("redirect_uri", redirect), ("response_type", "code"),
-            ("scope", AntigravityConstants.scopes.joined(separator: " ")), ("state", state),
+            ("scope", scopes.joined(separator: " ")), ("state", state),
             ("code_challenge", challenge), ("code_challenge_method", "S256"),
             ("access_type", "offline"), ("prompt", "consent"),
         ].map(URLQueryItem.init)
         guard let authURL = comps.url else {
-            cancel()
+            nwListener.cancel()
             throw ProviderError.invalidResponse("failed to construct OAuth URL")
         }
+
+        self.listener = nwListener
+        pending[state] = (verifier, redirect, target, sessionID, Date().addingTimeInterval(Self.stateTTL))
         timeoutTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.stateTTL))
-            if !Task.isCancelled { await self?.handleTimeout(state: state) }
+            if !Task.isCancelled { await self?.handleTimeout(state: state, sessionID: sessionID) }
         }
-        onStateChange?(.waiting(url: authURL, state: state, slot: slot))
+        onStateChange?(.waiting(url: authURL, state: state, target: target))
         return (authURL, state)
     }
 
     public func cancel() {
+        activeSessionID &+= 1
         shutdownListener()
         onStateChange?(.idle)
     }
 
-    private func startLoopbackListener() async throws -> UInt16 {
+    private func startLoopbackListener() async throws -> (NWListener, UInt16) {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let nwListener = try NWListener(using: params)
-        self.listener = nwListener
 
-        return try await withCheckedThrowingContinuation { cont in
+        let port: UInt16 = try await withCheckedThrowingContinuation { cont in
             let resumed = LockedFlag()
             nwListener.stateUpdateHandler = { state in
                 switch state {
                 case .ready where resumed.markIfUnset():
                     if let p = nwListener.port?.rawValue, p > 0 { cont.resume(returning: p) }
-                    else { cont.resume(throwing: ProviderError.network("OAuth listener bound to port 0")) }
+                    else {
+                        nwListener.cancel()
+                        cont.resume(throwing: ProviderError.network("OAuth listener bound to port 0"))
+                    }
                 case .failed(let err) where resumed.markIfUnset():
+                    nwListener.cancel()
                     cont.resume(throwing: ProviderError.network("OAuth listener failed: \(err)"))
                 case .cancelled where resumed.markIfUnset():
                     cont.resume(throwing: ProviderError.network("OAuth listener cancelled"))
@@ -90,10 +123,10 @@ public actor OAuthBroker {
             }
             nwListener.start(queue: queue)
         }
+        return (nwListener, port)
     }
 
     private func handleHTTPRequest(data: Data?, connection: NWConnection) async {
-        func fail(_ msg: String) { finish(connection, .failed(message: msg), ok: false, msg) }
         guard let data, !data.isEmpty,
               let firstLine = String(data: data, encoding: .utf8)?.components(separatedBy: "\r\n").first else {
             return Self.sendResponse(connection, "400 Bad Request", ok: false, "Malformed request.")
@@ -105,41 +138,61 @@ public actor OAuthBroker {
         }
 
         let query = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, latest in latest })
-        let pendingAuth = pending.removeValue(forKey: query["state"] ?? "")
+        guard let auth = pending.removeValue(forKey: query["state"] ?? "") else {
+            return Self.sendResponse(connection, "400 Bad Request", ok: false, "Invalid or mismatched sign-in state.")
+        }
+
+        func fail(_ msg: String) { finish(connection, sessionID: auth.sessionID, .failed(message: msg), ok: false, msg) }
 
         if let err = query["error"], !err.isEmpty {
             return fail(err == "access_denied" ? "Sign-in was cancelled. You can close this tab and try again from Gauge." : "Authorization failed: \(err)")
         }
-        guard let auth = pendingAuth, Date() <= auth.expiresAt else { return fail("This sign-in link expired. Start again from Gauge.") }
+        guard Date() <= auth.expiresAt else { return fail("This sign-in link expired. Start again from Gauge.") }
         guard let code = query["code"], !code.isEmpty else { return fail("Google did not return an authorization code.") }
 
         do {
-            let (refreshToken, accessToken) = try await exchangeCode(code: code, redirectURI: auth.redirectURI, verifier: auth.verifier)
+            let (refreshToken, accessToken) = try await exchangeCode(code: code, redirectURI: auth.redirectURI, verifier: auth.verifier, target: auth.target)
             let account = (try? await deps.fetchGoogleUserInfo(accessToken: accessToken)) ?? QuotaAccount()
-            let (slot, note) = await Self.placeSignIn(store: store, askedSlot: auth.slot, email: account.email)
-            try await store.set(AntigravityConstants.refreshKey(slot: slot), value: refreshToken)
-            if !account.email.isEmpty, let raw = try? JSONCoding.encodeString(account) {
-                try? await store.set(AntigravityConstants.accountKey(slot: slot), value: raw)
-            } else if account.email.isEmpty {
-                try? await store.delete(AntigravityConstants.accountKey(slot: slot))
+            guard activeSessionID == auth.sessionID else {
+                return Self.sendResponse(connection, "400 Bad Request", ok: false, "This sign-in session was superseded.")
             }
-            await engine.resetCooldown(["antigravity"])
-            await engine.refreshNow("antigravity")
-            finish(connection, .succeeded(slot: slot, email: account.email, message: note), ok: true,
-                   "\(note) You can close this tab and return to Gauge in the menu bar.")
+            switch auth.target {
+            case .antigravity(let askedSlot):
+                let (slot, note) = await Self.placeSignIn(store: store, askedSlot: askedSlot, email: account.email)
+                try await store.set(AntigravityConstants.refreshKey(slot: slot), value: refreshToken)
+                if !account.email.isEmpty, let raw = try? JSONCoding.encodeString(account) {
+                    try? await store.set(AntigravityConstants.accountKey(slot: slot), value: raw)
+                } else if account.email.isEmpty {
+                    try? await store.delete(AntigravityConstants.accountKey(slot: slot))
+                }
+                await engine.resetCooldown(["antigravity"])
+                await engine.refreshNow("antigravity")
+                finish(connection, sessionID: auth.sessionID, .succeeded(target: .antigravity(slot: slot), email: account.email, message: note), ok: true,
+                       "\(note) You can close this tab and return to Gauge in the menu bar.")
+            case .colab:
+                try await store.set(ColabConstants.refreshKey, value: refreshToken)
+                await deps.rememberColabAccount(account, refreshToken: refreshToken)
+                await deps.flushTokens(for: .colab)
+                await engine.resetCooldown(["colab"])
+                await engine.refreshNow("colab")
+                let note = account.email.isEmpty ? "Google Colab connected" : "Google Colab connected (\(account.email))"
+                finish(connection, sessionID: auth.sessionID, .succeeded(target: .colab, email: account.email, message: note), ok: true,
+                       "\(note). You can close this tab and return to Gauge in the menu bar.")
+            }
         } catch {
             fail("Token exchange failed: \(error.localizedDescription)")
         }
     }
 
-    private func finish(_ connection: NWConnection, _ state: OAuthFlowState, ok: Bool, _ message: String) {
+    private func finish(_ connection: NWConnection, sessionID: UInt64, _ state: OAuthFlowState, ok: Bool, _ message: String) {
         Self.sendResponse(connection, "200 OK", ok: ok, message)
+        guard activeSessionID == sessionID else { return }
         shutdownListener()
         onStateChange?(state)
     }
 
-    private func handleTimeout(state: String) {
-        guard pending.removeValue(forKey: state) != nil else { return }
+    private func handleTimeout(state: String, sessionID: UInt64) {
+        guard activeSessionID == sessionID, pending.removeValue(forKey: state) != nil else { return }
         shutdownListener()
         onStateChange?(.failed(message: "Sign-in timed out. Start again from Gauge."))
     }
@@ -152,9 +205,17 @@ public actor OAuthBroker {
         pending.removeAll()
     }
 
-    private func exchangeCode(code: String, redirectURI: String, verifier: String) async throws -> (String, String) {
-        let clientID = await deps.settingDefault("antigravity_client_id", default: AntigravityConstants.clientID)
-        let clientSecret = await deps.settingDefault("antigravity_client_secret", default: AntigravityConstants.clientSecret)
+    private func exchangeCode(code: String, redirectURI: String, verifier: String, target: OAuthTarget) async throws -> (String, String) {
+        let clientID: String
+        let clientSecret: String
+        switch target {
+        case .antigravity:
+            clientID = await deps.settingDefault("antigravity_client_id", default: AntigravityConstants.clientID)
+            clientSecret = await deps.settingDefault("antigravity_client_secret", default: AntigravityConstants.clientSecret)
+        case .colab:
+            clientID = await deps.settingDefault("colab_client_id", default: ColabConstants.clientID)
+            clientSecret = await deps.settingDefault("colab_client_secret", default: ColabConstants.clientSecret)
+        }
         var comps = URLComponents()
         comps.queryItems = [
             ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirectURI),

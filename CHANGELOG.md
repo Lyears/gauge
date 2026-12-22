@@ -2,6 +2,15 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.7] - 2026-12-22
+
+### Added
+- **Google Colab via One-Click Google OAuth**: Replaced Chrome cookie scraping for Colab with native loopback PKCE OAuth (`Settings → + Add → Google Colab` / `COLAB SIGN-IN`) querying `GET /tun/m/ccu-info`, displaying **Compute units** balance alongside live burn rate and active runtime count (`1.96/hr · 1 active`), with instant **Cancel** during sign-in and clean **Sign out**.
+
+### Changed
+- **Focused Slimming (-700 LOC)**: Removed `Google Flow`, `Command Code`, `Open Design`, `InstanceRegistry`, and the entire `ChromeCookieReader` / Keychain cookie pipeline (`CommonCrypto` no longer required). Existing `quota.db` files remain 100% backward-compatible with legacy keys untouched on disk.
+- **Refreshed Screenshots & Docs**: Updated `docs/popover-light.png`, `docs/popover-dark.png`, `README.md`, and `README.zh-CN.md` to reflect the focused Antigravity + Google Colab + GCP scope.
+
 ## [0.11.6] - 2026-12-17
 
 ### Fixed

@@ -34,15 +34,12 @@ public protocol RecoverableProvider: QuotaProvider {
     func hasFreshCredentials(deps: ProviderDeps) async -> Bool
 }
 
-public protocol BrowserCookieSource: Sendable {
-    func header(domain: String, names: [String]) async throws -> String
-}
-
 public enum AuthSource: Hashable, Sendable {
-    case antigravity(slot: Int), gcp
+    case antigravity(slot: Int), colab, gcp
     public var rawKey: String {
         switch self {
         case .antigravity(let slot): slot <= 1 ? "antigravity" : "antigravity-\(slot)"
+        case .colab: "colab"
         case .gcp: "gcp"
         }
     }
@@ -53,7 +50,7 @@ public struct AuthToken: Equatable, Sendable {
     public var headers: [String: String] = [:]
 }
 
-// MARK: - Constants & Multi-Instance Registry
+// MARK: - Provider OAuth Constants
 
 public enum AntigravityConstants {
     public static let clientID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
@@ -65,14 +62,28 @@ public enum AntigravityConstants {
         "https://www.googleapis.com/auth/cclog",
         "https://www.googleapis.com/auth/experimentsandconfigs",
     ]
-    public static let maxAccounts = 3, ideAccountKey = "antigravity_ide_account", sessionAvatarSlot = "web"
+    public static let maxAccounts = 3, ideAccountKey = "antigravity_ide_account"
     public static let tokenEndpoint = URL(string: "https://oauth2.googleapis.com/token")!
     public static let userInfoEndpoint = URL(string: "https://www.googleapis.com/oauth2/v3/userinfo")!
-    public static let listAccountsEndpoint = URL(string: "https://accounts.google.com/ListAccounts?gpsia=1&source=ChromiumBrowser&json=standard")!
 
     public static func refreshKey(slot: Int) -> String { slot <= 1 ? "antigravity_refresh_token" : "antigravity_refresh_token_\(slot)" }
     public static func accountKey(slot: Int) -> String { "antigravity_account_\(slot)" }
-    public static func sessionAccountKey(provider: String) -> String { "\(provider)_session_account" }
+}
+
+public enum ColabConstants {
+    public static let clientID = "764086051850-6qr4p6gpi6hn506pt8ejuq83di341hur.apps.googleusercontent.com"
+    public static let clientSecret = "d-FL95Q19q7MQmFpd7hHD0Ty"
+    public static let scopes = [
+        "openid",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/colaboratory",
+    ]
+    public static let refreshKey = "colab_refresh_token"
+    public static let accountKey = "colab_account"
+    public static let avatarSlotKey = "colab"
+    public static let ccuInfoEndpoint = URL(string: "https://colab.research.google.com/tun/m/ccu-info?authuser=0")!
 }
 
 /// Flat JSON representation storing account identity fields alongside a credential fingerprint (`fp`).
@@ -94,63 +105,6 @@ extension StoredIdentity {
             var extra = encoder.container(keyedBy: ExtraKeys.self)
             try extra.encode(fp, forKey: .fp)
         }
-    }
-}
-
-public struct InstanceSpec: Equatable, Hashable, Sendable {
-    public var provider, baseKey, label: String
-}
-
-public enum InstanceRegistry {
-    public static let maxInstances = 3
-    public static let specs = [
-        InstanceSpec(provider: "commandcode", baseKey: "commandcode_api_key", label: "API key"),
-        InstanceSpec(provider: "opendesign", baseKey: "opendesign_control_key", label: "Control key"),
-    ]
-
-    public static func spec(for provider: String) -> InstanceSpec? { specs.first { $0.provider == provider } }
-    public static func instanceKey(base: String, slot: Int) -> String { slot <= 1 ? base : "\(base)_\(slot)" }
-    public static func instanceNameKey(provider: String, slot: Int) -> String { "\(provider)_account_\(slot)" }
-    public static func metricWithSlot(_ metric: String, slot: Int) -> String { slot <= 1 ? metric : "\(metric)@\(slot)" }
-
-    public static func activeInstanceSlots(baseKey: String, store: any QuotaStore) async -> [Int] {
-        var slots = [1]
-        for slot in 2...maxInstances where !((try? await store.get(instanceKey(base: baseKey, slot: slot))) ?? "").isEmpty { slots.append(slot) }
-        return slots
-    }
-
-    public static func stampInstance(_ snapshots: inout [QuotaSnapshot], provider: String, slot: Int, user: String, store: any QuotaStore) async {
-        let name = !user.isEmpty ? user : (slot > 1 ? ((try? await store.get(instanceNameKey(provider: provider, slot: slot))) ?? "") : "")
-        for i in snapshots.indices {
-            if slot > 1 { snapshots[i].metric = metricWithSlot(snapshots[i].metric, slot: slot) }
-            if !name.isEmpty { snapshots[i].account = name }
-        }
-    }
-
-    private static func requireSpec(_ provider: String) throws -> InstanceSpec {
-        guard let spec = spec(for: provider) else { throw ProviderError.invalidResponse("this source does not support extra instances") }
-        return spec
-    }
-
-    public static func createInstanceSlot(provider: String, name: String, store: any QuotaStore) async throws -> Int {
-        let spec = try requireSpec(provider), trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw ProviderError.invalidResponse("an account name is required") }
-        for slot in 2...maxInstances {
-            let n = (try? await store.get(instanceNameKey(provider: spec.provider, slot: slot))) ?? ""
-            let c = (try? await store.get(instanceKey(base: spec.baseKey, slot: slot))) ?? ""
-            if n.isEmpty && c.isEmpty {
-                try await store.set(instanceNameKey(provider: spec.provider, slot: slot), value: trimmed)
-                return slot
-            }
-        }
-        throw ProviderError.invalidResponse("three instances is the limit")
-    }
-
-    public static func deleteInstanceSlot(provider: String, slot: Int, store: any QuotaStore) async throws {
-        let spec = try requireSpec(provider)
-        guard (2...maxInstances).contains(slot) else { throw ProviderError.invalidResponse("invalid slot") }
-        try await store.delete(instanceNameKey(provider: spec.provider, slot: slot))
-        try await store.delete(instanceKey(base: spec.baseKey, slot: slot))
     }
 }
 
@@ -192,7 +146,6 @@ public enum HTTPClientHelper {
 public actor ProviderDeps {
     public let store: any QuotaStore
     public let proxy: ProxyResolver
-    public let browserCookies: (any BrowserCookieSource)?
 
     private struct CredMaterial { var refreshToken = "", clientID = "", clientSecret = "", saJSON = "", quotaProject = "", fingerprint = "" }
     private struct OAuthTokenReply: Decodable {
@@ -201,18 +154,17 @@ public actor ProviderDeps {
     }
 
     private static let minIntervals: [String: TimeInterval] = [
-        "antigravity": 300, "colab": 1800, "google-flow": 1800,
-        "gcp-monitoring": 600, "gcp-billing": 3600, "commandcode": 120, "opendesign": 120,
+        "antigravity": 300, "colab": 1800,
+        "gcp-monitoring": 600, "gcp-billing": 3600,
     ]
 
     private var tokenCache: [String: (value: String, expires: Date)] = [:]
     private var accountsList: [QuotaAccount] = []
     private var avatarByteCache: [String: Data] = [:]
 
-    public init(store: any QuotaStore, proxy: ProxyResolver? = nil, browserCookies: (any BrowserCookieSource)? = nil) {
+    public init(store: any QuotaStore, proxy: ProxyResolver? = nil) {
         self.store = store
         self.proxy = proxy ?? ProxyResolver(store: store)
-        self.browserCookies = browserCookies
     }
 
     // MARK: - Settings, Scheduling & Network
@@ -237,16 +189,6 @@ public actor ProviderDeps {
     public func session() async -> URLSession { await proxy.session() }
     public nonisolated func localDirectSession() -> URLSession { proxy.localDirectSession() }
 
-    public func usesBrowserCookies() async -> Bool {
-        guard browserCookies != nil else { return false }
-        return await settingDefault("browser_cookies", default: "chrome") == "chrome"
-    }
-
-    public func browserCookieHeader(domain: String, names: [String]) async -> String? {
-        guard await usesBrowserCookies(), let browserCookies else { return nil }
-        return try? await browserCookies.header(domain: domain, names: names)
-    }
-
     // MARK: - Accounts & Avatars
 
     public func accounts() -> [QuotaAccount] { accountsList }
@@ -270,13 +212,11 @@ public actor ProviderDeps {
         }
     }
 
-    /// Returns decoded avatar image bytes for slotKey ("1", "2", "3", or "web").
+    /// Returns decoded avatar image bytes for slotKey ("1", "2", "3", or "colab").
     public func avatarData(forSlotKey slotKey: String) async -> Data? {
         var picture = ""
-        if slotKey == AntigravityConstants.sessionAvatarSlot {
-            for p in ["google-flow", "colab"] where picture.isEmpty {
-                picture = await Self.readIdentity(key: AntigravityConstants.sessionAccountKey(provider: p), store: store).account.picture
-            }
+        if slotKey == ColabConstants.avatarSlotKey {
+            picture = await Self.readIdentity(key: ColabConstants.accountKey, store: store).account.picture
         } else if let slot = Int(slotKey), let acc = accountsList.first(where: { $0.slot == slot }) {
             if let cached = acc.avatarData { return cached }
             picture = acc.picture
@@ -319,6 +259,11 @@ public actor ProviderDeps {
 
     public func flushTokens() { tokenCache.removeAll() }
 
+    public func flushTokens(for source: AuthSource) {
+        let marker = "|\(source.rawKey)|"
+        tokenCache = tokenCache.filter { !$0.key.contains(marker) }
+    }
+
     public func googleAuth(scopes: [String], source: AuthSource) async throws -> AuthToken {
         let creds = try await resolveCreds(source: source)
         let headers = (creds.saJSON.isEmpty && !creds.quotaProject.isEmpty) ? ["x-goog-user-project": creds.quotaProject] : [:]
@@ -347,6 +292,10 @@ public actor ProviderDeps {
             c.refreshToken = await setting(AntigravityConstants.refreshKey(slot: slot))
             c.clientID = await settingDefault("antigravity_client_id", default: AntigravityConstants.clientID)
             c.clientSecret = await settingDefault("antigravity_client_secret", default: AntigravityConstants.clientSecret)
+        case .colab:
+            c.refreshToken = await setting(ColabConstants.refreshKey)
+            c.clientID = await settingDefault("colab_client_id", default: ColabConstants.clientID)
+            c.clientSecret = await settingDefault("colab_client_secret", default: ColabConstants.clientSecret)
         case .gcp:
             let adc = await loadADC()
             c.saJSON = Self.firstNonEmpty(await setting("gcp_sa_json"), adc.saJSON)
@@ -504,22 +453,40 @@ public actor ProviderDeps {
         flushTokens()
     }
 
-    public func tagSession(provider: String, cookie: String, snapshots: inout [QuotaSnapshot]) async {
-        let fp = CryptoHelper.shortFingerprint(cookie), key = AntigravityConstants.sessionAccountKey(provider: provider)
-        let stored = await Self.readIdentity(key: key, store: store)
-        var email = stored.account.email
-        if stored.fp != fp || email.isEmpty {
-            do {
-                var acc = try await listGoogleAccounts(cookie: cookie)
-                acc.picture = await fetchAvatarDataURI(acc.picture)
-                await saveIdentity(key: key, account: acc, fp: fp)
-                email = acc.email
-            } catch {
-                try? await store.delete(key)
-                email = ""
-            }
+    public func hasColabSignIn() async -> Bool { (try? await resolveCreds(source: .colab)) != nil }
+
+    public func rememberColabAccount(_ account: QuotaAccount, refreshToken: String) async {
+        guard !account.email.isEmpty else {
+            try? await store.delete(ColabConstants.accountKey)
+            return
         }
-        for i in snapshots.indices { snapshots[i].account = email }
+        let clientID = await settingDefault("colab_client_id", default: ColabConstants.clientID)
+        let fp = CryptoHelper.shortFingerprint(refreshToken, clientID, "", "")
+        var copy = account
+        if !copy.picture.isEmpty && !copy.picture.hasPrefix("data:") {
+            copy.picture = await fetchAvatarDataURI(copy.picture)
+        }
+        await saveIdentity(key: ColabConstants.accountKey, account: copy, fp: fp)
+    }
+
+    public func colabIdentity() async -> QuotaAccount {
+        let stored = await Self.readIdentity(key: ColabConstants.accountKey, store: store)
+        guard let creds = try? await resolveCreds(source: .colab) else { return QuotaAccount() }
+        if stored.fp == creds.fingerprint && !stored.account.email.isEmpty { return stored.account }
+        do {
+            let auth = try await googleAuth(scopes: ColabConstants.scopes, source: .colab)
+            var acc = try await fetchGoogleUserInfo(accessToken: auth.token)
+            acc.picture = await fetchAvatarDataURI(acc.picture)
+            guard let current = try? await resolveCreds(source: .colab),
+                  !current.refreshToken.isEmpty,
+                  current.fingerprint == creds.fingerprint else {
+                return QuotaAccount()
+            }
+            await saveIdentity(key: ColabConstants.accountKey, account: acc, fp: creds.fingerprint)
+            return acc
+        } catch {
+            return stored.fp.isEmpty ? stored.account : QuotaAccount()
+        }
     }
 
     public func staleProviderSlot(provider: String, slot: Int, status: QuotaStatus) async -> [QuotaSnapshot] {
@@ -530,29 +497,6 @@ public actor ProviderDeps {
             copy.status = status
             return copy
         }
-    }
-
-    private func listGoogleAccounts(cookie: String) async throws -> QuotaAccount {
-        var req = URLRequest(url: AntigravityConstants.listAccountsEndpoint)
-        req.httpMethod = "POST"
-        req.httpBody = Data()
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.setValue(cookie, forHTTPHeaderField: "Cookie")
-        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
-        let (data, http) = try await HTTPClientHelper.doData(session: await session(), request: req, maxBytes: 256 << 10)
-        guard http.statusCode == 200 else { throw ProviderError.httpStatus(http.statusCode, "ListAccounts failed") }
-        guard let top = try JSONSerialization.jsonObject(with: data) as? [Any], top.count >= 2, let accounts = top[1] as? [[Any]] else {
-            throw ProviderError.invalidResponse("ListAccounts: unexpected reply")
-        }
-        var first: QuotaAccount?
-        for entry in accounts {
-            guard entry.count >= 4, (entry[0] as? String) == "gaia.l.a", let email = entry[3] as? String, email.contains("@") else { continue }
-            let acc = QuotaAccount(email: email, name: entry[2] as? String ?? "", picture: entry.count > 4 ? (entry[4] as? String ?? "") : "")
-            if entry.count > 7, (entry[7] as? Int) == 0 { return acc }
-            if first == nil { first = acc }
-        }
-        if let first { return first }
-        throw ProviderError.invalidResponse("ListAccounts: no signed-in account")
     }
 
     // MARK: - Static Store Lookups & Utilities

@@ -284,7 +284,7 @@ struct PreferencesSectionView: View {
 
                         if cfg.cloudSyncEnabled && status.needsCloudSignIn && !appState.isTogglingAgyCloudSync && !status.isCleaningUpCloud {
                             let signingIn: Bool = {
-                                if case .waiting = appState.oauthState { return true }
+                                if case .waiting(_, _, .antigravity) = appState.oauthState { return true }
                                 return false
                             }()
                             HStack(spacing: 8) {

@@ -15,11 +15,17 @@ struct SourceDetailView: View {
     @ViewState private var confirmActionKey: String?
     @ViewState private var fieldDrafts: [String: String] = [:]
     @ViewState private var fieldFlags: [String: (text: String, ok: Bool)] = [:]
+    @ViewState private var refreshingColab = false
     @Environment(\.gaugePalette) private var p
 
     private var section: SettingSectionState? { SettingsHelper.section(for: groupID, in: appState) }
     private var group: LayoutGroup? { SettingsHelper.group(for: groupID, in: appState) }
     private var providers: [String] { SettingsHelper.providers(for: groupID, section: section, in: appState) }
+    private var isColabConnected: Bool { appState.overview.settings[ColabConstants.refreshKey] == true }
+    private var isColabSigningIn: Bool {
+        if case .waiting(_, _, .colab) = appState.oauthState { return true }
+        return false
+    }
 
     var body: some View {
         let itemCount = group?.items.count ?? 0
@@ -72,11 +78,40 @@ struct SourceDetailView: View {
     }
     @ViewBuilder
     private var heroTop: some View {
-        if groupID == LayoutBuilder.sessionGroupID {
+        if groupID == "colab" {
             let g = group
-            heroHeader(g?.accountName.isEmpty == false ? g!.accountName : (g?.email.isEmpty == false ? g!.email : "Flow & Colab"), tag: "CHROME", sub: g?.email.isEmpty == false ? g!.email : "Chrome Google session") {
-                if let g, g.hasPicture { GoogleAvatarView(slotKey: AntigravityConstants.sessionAvatarSlot, name: g.accountName, email: g.email, tier: "", size: 34, appState: appState) }
-                else { p.sourceBadge("google", large: true) }
+            let email = (g?.email.isEmpty == false ? g!.email : nil) ?? appState.overview.quotas.first(where: { $0.provider == "colab" && !$0.account.isEmpty })?.account ?? ""
+            if isColabConnected {
+                let primary = (g?.accountName.isEmpty == false ? g!.accountName : nil) ?? (!email.isEmpty ? email : "Google Colab")
+                let subtitle = g?.accountName.isEmpty == false ? email : (!email.isEmpty ? "Google Colab" : "")
+                heroHeader(primary, tag: "OAUTH", sub: subtitle) {
+                    if let g {
+                        GroupBadge(group: g, large: true, appState: appState)
+                    } else {
+                        p.sourceBadge("colab", large: true)
+                    }
+                }
+            } else {
+                let signingIn = isColabSigningIn
+                VStack(alignment: .leading, spacing: 10) {
+                    heroHeader("Google Colab", sub: "Compute units & burn rate via Google OAuth") {
+                        if let g {
+                            GroupBadge(group: g, large: true, appState: appState)
+                        } else {
+                            p.sourceBadge("colab", large: true)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        p.btn(signingIn ? "Signing in…" : "Sign in with Google", .primary, small: false, disabled: signingIn) {
+                            startColabOAuth()
+                        }
+                        if signingIn {
+                            p.btn("Cancel", .standard, small: false) {
+                                cancelColabOAuth()
+                            }
+                        }
+                    }
+                }
             }
         } else if GaugeFormat.isOAuthSlot(groupID) {
             let acc = SettingsHelper.googleAccount(for: groupID, in: appState)
@@ -94,28 +129,32 @@ struct SourceDetailView: View {
                 }
             }
         } else {
-            let tag = (group?.accountName.isEmpty == false ? group!.accountName : nil) ?? GaugeFormat.instanceSlot(of: groupID).map { "SLOT \($0.slot)" } ?? (GaugeFormat.baseGroupID(groupID) == "gcp" ? "GCP" : "")
+            let tag = (group?.accountName.isEmpty == false ? group!.accountName : nil) ?? (GaugeFormat.baseGroupID(groupID) == "gcp" ? "GCP" : "")
             heroHeader(section?.title ?? groupID, tag: tag, sub: section?.summary ?? "") { p.sourceBadge(groupID, large: true) }
         }
     }
 
     private func healthLine(run: ProviderRunState, multi: Bool) -> some View {
-        let ideOffline = appState.overview.sources["antigravity"] == "ide_offline", autoCookie = GaugeFormat.isAutoCookiePause(provider: run.provider, status: run.status, error: run.error, browserCookiesEnabled: browserCookiesEnabled(in: appState))
+        let ideOffline = appState.overview.sources["antigravity"] == "ide_offline"
         let broken = [.expiredAuth, .error, .unconfigured].contains(run.status)
-        let dot: Color = (autoCookie || run.status == .warning) ? p.warn : (run.status == .ok ? p.ok : ((run.status == .error || run.status == .expiredAuth) ? p.danger : (run.status == .running ? p.text : p.faint)))
-        let fix = (run.provider == "antigravity" && run.status == .unconfigured && ideOffline) ? "Sign in" : (run.status == .expiredAuth ? "Re-auth" : (run.status == .error ? "Fix" : "Set up"))
-        let msg: String? = !broken ? nil : (autoCookie ? "Waiting for Chrome to refresh your Google session — open any Google page in Chrome."
-            : (run.status == .unconfigured ? ((run.provider == "antigravity" && ideOffline) ? "IDE closed. Open it, or sign in under Config to read quota while closed." : nil) : (run.error.isEmpty ? nil : run.error)))
+        let dot: Color = run.status == .warning ? p.warn : (run.status == .ok ? p.ok : ((run.status == .error || run.status == .expiredAuth) ? p.danger : (run.status == .running ? p.text : p.faint)))
+        let fix = (((run.provider == "antigravity" && ideOffline) || run.provider == "colab") && run.status == .unconfigured) ? "Sign in" : (run.status == .expiredAuth ? "Re-auth" : (run.status == .error ? "Fix" : "Set up"))
+        let msg: String? = !broken ? nil : (run.status == .unconfigured
+            ? ((run.provider == "antigravity" && ideOffline) ? "IDE closed. Open it, or sign in under Config to read quota while closed."
+                : (run.provider == "colab" ? "Sign in with Google to track Colab compute units." : nil))
+            : (run.error.isEmpty ? nil : run.error))
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Circle().fill(dot).frame(width: 6, height: 6)
                 Text(multi ? SettingsHelper.titleOfProvider(run.provider, in: appState) : "Collector").font(GaugeFont.sans(11.5, weight: .medium)).foregroundColor(p.text)
                 Spacer(minLength: 4)
-                if autoCookie { Text("Auto-recovers").font(GaugeFont.sans(10.5).monospacedDigit()).foregroundColor(p.faint) }
-                else if broken && activeTab != .config {
-                    Button(fix) { router.route = .section(id: groupID, tab: .config) }
-                        .buttonStyle(.plain).font(GaugeFont.sans(10.5, weight: .semibold)).foregroundColor(run.status == .unconfigured ? p.text : p.danger)
-                        .padding(.horizontal, 8).padding(.vertical, 2).background(run.status == .unconfigured ? p.surface2 : p.danger.opacity(0.11)).clipShape(Capsule())
+                if broken && activeTab != .config {
+                    Button { router.route = .section(id: groupID, tab: .config) } label: {
+                        Text(fix).font(GaugeFont.sans(10.5, weight: .semibold)).foregroundColor(run.status == .unconfigured ? p.text : p.danger)
+                            .padding(.horizontal, 8).padding(.vertical, 2).background(run.status == .unconfigured ? p.surface2 : p.danger.opacity(0.11)).clipShape(Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
                 } else {
                     Text(run.status == .running ? "Syncing" : (run.lastRun.map { GaugeFormat.settingsAgo($0, now: now) } ?? SettingsHelper.statusWord(run.status))).font(GaugeFont.sans(10.5).monospacedDigit()).foregroundColor(p.faint)
                 }
@@ -151,11 +190,13 @@ struct SourceDetailView: View {
                 return (q.series.map(\.label).joined(separator: " · "), "\(Int(low.rounded()))", "%")
             }
             let ago = GaugeFormat.settingsAgo(q.updatedAt, now: now)
-            return (q.resetAt != nil ? "Resets periodically" : (ago.isEmpty ? "" : "Updated \(ago)"), GaugeFormat.number(q.remaining, unit: q.unit), q.unit)
+            return (q.resetAt != nil ? "Resets periodically" : (!q.note.isEmpty ? q.note : (ago.isEmpty ? "" : "Updated \(ago)")), GaugeFormat.number(q.remaining, unit: q.unit), q.unit)
         }()
         return HStack(spacing: 10) {
             if item.provider == "antigravity" && (base == "gemini_models" || base == "claude_models") {
                 VendorGlyph(kind: base == "gemini_models" ? .gemini : .claude, size: 11, color: p.muted).frame(width: 20, height: 20).bentoSurface(p.surfaceSub, border: p.line, radius: 6)
+            } else if item.provider == "colab" {
+                VendorGlyph(kind: .colab, size: 11, color: p.colab).frame(width: 20, height: 20).bentoSurface(p.surfaceSub, border: p.line, radius: 6)
             } else { Circle().fill(p.faint).frame(width: 7, height: 7).padding(.horizontal, 6) }
             p.rowLabel(item.label, sub, singleLine: true)
             Spacer(minLength: 4)
@@ -190,12 +231,21 @@ struct SourceDetailView: View {
         let src = GaugeFormat.isGoogleGroup(groupID) ? (appState.settingsSections.first(where: { $0.id == "google" })?.fields ?? []) : fieldsForCurrentPage()
         let rawSched = src.filter { $0.spec.kind == .number && $0.spec.key.hasPrefix("refresh_") && !$0.spec.unit.isEmpty }
         let sched = GaugeFormat.isGoogleGroup(groupID) ? rawSched.filter { providers.contains(providerKey($0.spec.key)) } : rawSched
-        if !sched.isEmpty {
-            p.sectionHeader("REFRESH INTERVAL")
-            p.listCard(sched) { _, field in scheduleRow(field) }
+        if groupID == "colab" {
+            p.sectionHeader("COLAB SIGN-IN")
+            colabSignInCard
+            if !sched.isEmpty {
+                p.sectionHeader("REFRESH INTERVAL")
+                p.listCard(sched) { _, field in scheduleRow(field) }
+            }
+        } else {
+            if !sched.isEmpty {
+                p.sectionHeader("REFRESH INTERVAL")
+                p.listCard(sched) { _, field in scheduleRow(field) }
+            }
+            connectionSection
+            dangerSection
         }
-        connectionSection
-        dangerSection
     }
     private func providerKey(_ key: String) -> String { key.replacingOccurrences(of: "refresh_", with: "").replacingOccurrences(of: "_minutes", with: "") }
     private func scheduleRow(_ f: SettingFieldState) -> some View {
@@ -234,18 +284,14 @@ struct SourceDetailView: View {
     }
     @ViewBuilder
     private var connectionSection: some View {
-        let hasCookies = providers.contains("google-flow") || providers.contains("colab")
-        if groupID == LayoutBuilder.sessionGroupID { cookiesCard }
-        else if GaugeFormat.isGoogleExtraSlot(groupID) {
+        if GaugeFormat.isGoogleExtraSlot(groupID) {
             p.sectionHeader("GOOGLE SIGN-IN")
             googleSignInCard
-            if hasCookies { cookiesCard }
         } else if groupID == "google" {
             p.sectionHeader("ANTIGRAVITY IDE")
             ideCard
             p.sectionHeader("CLOUD FALLBACK")
             googleSignInCard
-            if hasCookies { cookiesCard }
         } else if section?.id == "gcp" {
             let conn = fieldsForCurrentPage().filter { !($0.spec.kind == .number && $0.spec.key.hasPrefix("refresh_") && !$0.spec.unit.isEmpty) }
             let exportKeys: Set<String> = ["gcp_project_id", "gcp_billing_table", "gcp_initial_credits", "gcp_currency"]
@@ -256,8 +302,83 @@ struct SourceDetailView: View {
             Text("Falls back to Application Default Credentials (gcloud auth) when empty.").font(GaugeFont.sans(11)).foregroundColor(p.faint).padding(.horizontal, 2)
         } else {
             let conn = fieldsForCurrentPage().filter { !($0.spec.kind == .number && $0.spec.key.hasPrefix("refresh_") && !$0.spec.unit.isEmpty) }
-            p.sectionHeader(GaugeFormat.instanceSlot(of: groupID) != nil ? "ACCOUNT CREDENTIALS" : "CREDENTIALS")
-            fieldListCard(conn, autoOpen: section?.id == "commandcode" || section?.id == "opendesign")
+            if !conn.isEmpty {
+                p.sectionHeader("CREDENTIALS")
+                fieldListCard(conn, autoOpen: false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var colabSignInCard: some View {
+        let email = (group?.email.isEmpty == false ? group!.email : nil) ?? appState.overview.quotas.first(where: { $0.provider == "colab" && !$0.account.isEmpty })?.account ?? ""
+        let expired = appState.overview.runs.first(where: { $0.provider == "colab" })?.status == .expiredAuth
+        let signingIn = isColabSigningIn
+        if !isColabConnected {
+            BentoCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    p.rowLabel("Google Colab sign-in", "Uses Google OAuth to read compute units, burn rate, and active runtimes.")
+                    HStack(spacing: 6) {
+                        p.btn(signingIn ? "Signing in…" : "Sign in with Google", .primary, small: false, disabled: signingIn) {
+                            startColabOAuth()
+                        }
+                        if signingIn {
+                            p.btn("Cancel", .standard, small: false) {
+                                cancelColabOAuth()
+                            }
+                        }
+                        Spacer(minLength: 4)
+                    }
+                }.bentoRowPad()
+            }
+        } else if confirmActionKey == "sign-out:colab" {
+            BentoCard {
+                p.confirmBar("Sign out \(email.isEmpty ? "Google Colab" : email) from Gauge?", "Sign out", onCancel: { confirmActionKey = nil }) {
+                    runAction(toast: "Signed out") { try await appState.signOutColab() }
+                }
+            }
+        } else {
+            let help = expired
+                ? "Google rejected this sign-in. Sign in again to restore Colab updates."
+                : "Reads compute units, burn rate, and active runtimes via Google OAuth."
+            BentoCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(email.isEmpty ? "Google Colab account" : email)
+                                .font(GaugeFont.sans(12.5, weight: .medium))
+                                .foregroundColor(p.text)
+                                .lineLimit(1)
+                            if expired {
+                                p.pill("EXPIRED", .err)
+                            } else {
+                                p.tag("SIGNED IN")
+                            }
+                        }
+                        Text(help).font(GaugeFont.sans(11)).foregroundColor(p.faint)
+                    }
+                    HStack(spacing: 6) {
+                        if expired {
+                            p.btn(signingIn ? "Signing in…" : "Re-auth", .primary, disabled: signingIn) {
+                                startColabOAuth()
+                            }
+                        }
+                        if signingIn {
+                            p.btn("Cancel") {
+                                cancelColabOAuth()
+                            }
+                        } else {
+                            p.btn(refreshingColab ? "Refreshing…" : "Refresh", .standard, disabled: refreshingColab) {
+                                refreshColab()
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        p.btn("Sign out", .danger) {
+                            confirmActionKey = "sign-out:colab"
+                        }
+                    }
+                }.bentoRowPad()
+            }
         }
     }
 
@@ -302,40 +423,20 @@ struct SourceDetailView: View {
         }
     }
     @ViewBuilder
-    private var cookiesCard: some View {
-        let gFields = appState.settingsSections.first(where: { $0.id == "google" })?.fields ?? []
-        let chromeSwitch = gFields.first(where: { $0.spec.key == "browser_cookies" }), chromeOn = (chromeSwitch?.value ?? "chrome") != "off"
-        HStack {
-            p.sectionHeader("FLOW & COLAB COOKIES")
-            Spacer()
-            if chromeOn { Text("Chrome").font(GaugeFont.mono(10.5)).foregroundColor(p.faint) }
-        }
-        BentoCard {
-            if let sw = chromeSwitch { switchRow(sw) }
-            VStack(spacing: 0) {
-                ForEach(gFields.filter { $0.spec.key == "flow_cookie" || $0.spec.key == "colab_cookie" }) { f in
-                    p.divider()
-                    secretRow(f, autoOpen: false)
-                }
-            }.opacity(chromeOn ? 0.48 : 1)
-        }
-    }
-    @ViewBuilder
     private var dangerSection: some View {
-        let inst = GaugeFormat.instanceSlot(of: groupID), isGoogleExtra = GaugeFormat.isGoogleExtraSlot(groupID) && (group?.slot ?? 0) > 1
-        if isGoogleExtra || inst != nil {
+        let isGoogleExtra = GaugeFormat.isGoogleExtraSlot(groupID) && (group?.slot ?? 0) > 1
+        if isGoogleExtra {
             let who = (group?.accountName.isEmpty == false ? group!.accountName : nil) ?? (group?.email.isEmpty == false ? group!.email : nil) ?? group?.title ?? groupID
             if confirmActionKey == "remove-account" {
                 BentoCard {
                     p.confirmBar("Remove \(who) from this device?", "Remove", onCancel: { confirmActionKey = nil }) {
                         runAction(toast: "Account removed", goRoot: true) {
-                            if isGoogleExtra, let slot = group?.slot { try await appState.deleteGoogleAccount(slot: slot) }
-                            else if let inst { try await appState.deleteInstance(provider: inst.base, slot: inst.slot) }
+                            if let slot = group?.slot { try await appState.deleteGoogleAccount(slot: slot) }
                         }
                     }
                 }
             } else {
-                actionCard("Remove account", isGoogleExtra ? "Removes this Google sign-in from Gauge only." : "Removes this account key and label from Gauge.") {
+                actionCard("Remove account", "Removes this Google sign-in from Gauge only.") {
                     p.btn("Remove…", .danger) { confirmActionKey = "remove-account" }
                 }
             }
@@ -410,12 +511,7 @@ struct SourceDetailView: View {
     }
     private func fieldsForCurrentPage() -> [SettingFieldState] {
         guard let sec = section else { return [] }
-        let inst = GaugeFormat.instanceSlot(of: groupID), baseKeys: Set<String> = ["commandcode_api_key", "opendesign_control_key"]
-        return sec.fields.filter { f in
-            guard f.spec.key != AppIconChoice.settingKey else { return false }
-            let slot = (f.spec.key.dropLast().hasSuffix("_") ? f.spec.key.last.flatMap { Int(String($0)) } : nil) ?? 0
-            return inst.map { slot > 0 ? slot == $0.slot : !baseKeys.contains(f.spec.key) } ?? (slot == 0)
-        }
+        return sec.fields.filter { $0.spec.key != AppIconChoice.settingKey }
     }
     private func draftBinding(for f: SettingFieldState) -> Binding<String> {
         Binding(get: { fieldDrafts[f.spec.key] ?? (f.configured ? f.value : "") }, set: { fieldDrafts[f.spec.key] = $0 })
@@ -468,5 +564,36 @@ struct SourceDetailView: View {
         router.oauthFromAddFlow = false
         router.showToast("Finish sign-in in your browser")
         Task { await appState.startGoogleOAuth(slot: slot) }
+    }
+    private func startColabOAuth() {
+        router.oauthFromAddFlow = false
+        router.showToast("Finish sign-in in your browser")
+        Task { await appState.startColabOAuth() }
+    }
+    private func cancelColabOAuth() {
+        router.oauthFromAddFlow = false
+        router.showToast("Sign-in canceled")
+        Task { await appState.cancelOAuth() }
+    }
+    private func refreshColab() {
+        guard !refreshingColab else { return }
+        refreshingColab = true
+        let start = ContinuousClock.now
+        Task {
+            let (run, err) = await appState.engine.runOnce(name: "colab", manual: true)
+            if ContinuousClock.now - start < .milliseconds(600) {
+                try? await Task.sleep(for: .milliseconds(600) - (ContinuousClock.now - start))
+            }
+            refreshingColab = false
+            if let err {
+                if case EngineError.cooldown = err {
+                    router.showToast("Recently refreshed; try in a moment")
+                } else {
+                    router.showToast(run.error.isEmpty ? err.localizedDescription : GaugeFormat.friendlyError(run.error))
+                }
+            } else {
+                router.showToast("Refreshed")
+            }
+        }
     }
 }

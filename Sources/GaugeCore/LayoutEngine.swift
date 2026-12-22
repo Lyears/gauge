@@ -4,17 +4,14 @@ import Foundation
 /// Subscription-oriented layout builder for grouping, ordering, and hiding cards.
 public enum LayoutBuilder {
     public static let layoutKey = "display_layout"
-    public static let sessionGroupID = "flow-colab"
 
-    private static let sessionProviders = ["google-flow", "colab"]
-    private static let metricOrder = ["gemini_models", "claude_models", "other_models", "plan", "balance", "credits"]
+    private static let metricOrder = ["gemini_models", "claude_models", "other_models", "compute_units", "credits_remaining", "month_to_date_cost"]
     private static let defaultHidden: Set<String> = ["antigravity/other_models"]
     private static let itemLabels: [String: String] = [
         "antigravity/gemini_models": "Antigravity · Gemini",
         "antigravity/claude_models": "Antigravity · Claude & GPT",
         "antigravity/other_models": "Antigravity · other models",
-        "google-flow/flow_credits": "Flow credits",
-        "colab/compute_units": "Colab compute units",
+        "colab/compute_units": "Compute units",
     ]
 
     private struct GroupDef {
@@ -32,10 +29,8 @@ public enum LayoutBuilder {
         let haveStored = stored != nil
 
         // 1. Assemble known subscription groups
-        var defs = googleGroupDefs(accounts: accounts, owners: sessionOwners(snapshots: snapshots, accounts: accounts))
-        for (prov, title, key) in [("commandcode", "Command Code", "commandcode_api_key"), ("opendesign", "Open Design", "opendesign_control_key")] {
-            defs.append(contentsOf: instanceGroupDefs(provider: prov, title: title, baseKey: key, snapshots: snapshots, storeSnapshot: storeSnapshot))
-        }
+        var defs = googleGroupDefs(accounts: accounts)
+        defs.append(GroupDef(id: "colab", title: "Google Colab", providers: ["colab"]))
         defs.append(GroupDef(id: "gcp", title: "Google Cloud", providers: ["gcp-monitoring", "gcp-billing"]))
 
         let owned = Set(defs.flatMap(\.providers))
@@ -44,7 +39,7 @@ public enum LayoutBuilder {
         }
 
         // 2. Cards per group in default order
-        let slottedProviders: Set<String> = ["antigravity", "commandcode", "opendesign"]
+        let slottedProviders: Set<String> = ["antigravity"]
         var cardsByGroup: [String: [LayoutItem]] = [:]
         for d in defs {
             var list: [LayoutItem] = []
@@ -72,7 +67,7 @@ public enum LayoutBuilder {
             storedGroup[g.id] = g
         }
         for (i, d) in defs.enumerated() where storedGroup[d.id] == nil {
-            if d.slot > 1 || d.id == sessionGroupID {
+            if d.slot > 1 {
                 var at = order.count
                 for j in stride(from: i - 1, through: 0, by: -1) {
                     guard defs[j].slot > 0 else { break }
@@ -95,12 +90,13 @@ public enum LayoutBuilder {
                 id: d.id, title: d.title, providers: d.providers,
                 hidden: sg?.hidden ?? false, items: orderedItems(cards: cardsByGroup[id] ?? [], stored: sg?.items ?? [])
             )
-            if d.id == sessionGroupID {
-                if let acc = d.providers.compactMap({ sessionAccount(provider: $0, in: storeSnapshot) }).first(where: { !$0.email.isEmpty }) {
+            if d.id == "colab" {
+                if !(storeSnapshot[ColabConstants.refreshKey] ?? "").isEmpty,
+                   let acc = colabAccount(in: storeSnapshot), !acc.email.isEmpty {
                     group.email = acc.email
                     group.accountName = acc.name
                     group.hasPicture = !acc.picture.isEmpty
-                    group.avatarSlotKey = acc.picture.isEmpty ? "" : AntigravityConstants.sessionAvatarSlot
+                    group.avatarSlotKey = acc.picture.isEmpty ? "" : ColabConstants.avatarSlotKey
                 }
             } else if d.slot > 0 && d.id.hasPrefix("google") {
                 if let acc = accounts.first(where: { $0.slot == d.slot }) {
@@ -111,14 +107,6 @@ public enum LayoutBuilder {
                     group.avatarSlotKey = acc.picture.isEmpty ? "" : String(d.slot)
                     (group.title, group.detail) = googleTitle(for: acc)
                 }
-            } else if d.slot > 0 {
-                group.slot = d.slot
-                group.accountName = group.items.first(where: { !$0.account.isEmpty })?.account ?? ""
-                if group.accountName.isEmpty && d.slot > 1, let prov = d.providers.first {
-                    group.accountName = storeSnapshot[InstanceRegistry.instanceNameKey(provider: prov, slot: d.slot)] ?? ""
-                }
-                group.detail = group.accountName
-                if d.slot > 1 && !group.accountName.isEmpty { group.title = "\(d.title) · \(group.accountName)" }
             }
             return group
         }
@@ -142,47 +130,16 @@ public enum LayoutBuilder {
         return out
     }
 
-    private static func instanceGroupDefs(
-        provider: String, title: String, baseKey: String, snapshots: [QuotaSnapshot], storeSnapshot: [String: String]
-    ) -> [GroupDef] {
-        var slots: Set<Int> = [1]
-        for q in snapshots where q.provider == provider { slots.insert(accountSlot(metric: q.metric)) }
-        for slot in 2...InstanceRegistry.maxInstances {
-            if !(storeSnapshot[InstanceRegistry.instanceKey(base: baseKey, slot: slot)] ?? "").isEmpty ||
-               !(storeSnapshot[InstanceRegistry.instanceNameKey(provider: provider, slot: slot)] ?? "").isEmpty {
-                slots.insert(slot)
-            }
-        }
-        return (1...InstanceRegistry.maxInstances).filter { slots.contains($0) }.map { slot in
-            GroupDef(id: slot == 1 ? provider : "\(provider)-\(slot)", title: title, providers: [provider], slot: slot)
-        }
-    }
-
-    private static func sessionOwners(snapshots: [QuotaSnapshot], accounts: [QuotaAccount]) -> [String: Int] {
-        Dictionary(uniqueKeysWithValues: sessionProviders.map { p in
-            let email = snapshots.first(where: { $0.provider == p && !$0.account.isEmpty })?.account ?? ""
-            guard !email.isEmpty else { return (p, 1) }
-            let slot = accounts.first(where: { $0.duplicateOf == 0 && $0.email.caseInsensitiveCompare(email) == .orderedSame })?.slot ?? 0
-            return (p, slot)
-        })
-    }
-
-    private static func googleGroupDefs(accounts: [QuotaAccount], owners: [String: Int]) -> [GroupDef] {
-        func providersFor(slot: Int) -> [String] { ["antigravity"] + sessionProviders.filter { owners[$0] == slot } }
-        var defs = [GroupDef(id: "google", title: "Google AI", providers: providersFor(slot: 1), slot: 1)]
-        var known: Set<Int> = [1]
+    private static func googleGroupDefs(accounts: [QuotaAccount]) -> [GroupDef] {
+        var defs = [GroupDef(id: "google", title: "Google AI", providers: ["antigravity"], slot: 1)]
         for a in accounts where a.slot > 1 {
-            known.insert(a.slot)
-            defs.append(GroupDef(id: "google-\(a.slot)", title: "Google AI", providers: providersFor(slot: a.slot), slot: a.slot))
+            defs.append(GroupDef(id: "google-\(a.slot)", title: "Google AI", providers: ["antigravity"], slot: a.slot))
         }
-        defs = stableSort(defs) { $0.slot < $1.slot }
-        let alone = sessionProviders.filter { !known.contains(owners[$0] ?? 1) }
-        if !alone.isEmpty { defs.append(GroupDef(id: sessionGroupID, title: "Flow & Colab", providers: alone)) }
-        return defs
+        return stableSort(defs) { $0.slot < $1.slot }
     }
 
-    private static func sessionAccount(provider: String, in storeSnapshot: [String: String]) -> QuotaAccount? {
-        guard let raw = storeSnapshot[AntigravityConstants.sessionAccountKey(provider: provider)], !raw.isEmpty else { return nil }
+    private static func colabAccount(in storeSnapshot: [String: String]) -> QuotaAccount? {
+        guard let raw = storeSnapshot[ColabConstants.accountKey], !raw.isEmpty else { return nil }
         return (try? JSONCoding.decode(StoredIdentity.self, from: raw))?.account
     }
 

@@ -21,6 +21,7 @@ public enum SQLiteStoreError: Error, LocalizedError, Sendable {
 public protocol QuotaStore: Sendable {
     func snapshots() async throws -> [QuotaSnapshot]
     func putSnapshots(provider: String, snapshots: [QuotaSnapshot]) async throws
+    func deleteSnapshots(provider: String) async throws
     func markProviderStatus(provider: String, status: QuotaStatus) async throws
     func runs() async throws -> [ProviderRunState]
     func putRun(_ run: ProviderRunState) async throws
@@ -163,6 +164,14 @@ public actor SQLiteStore: QuotaStore {
             try? Self.exec(db, "ROLLBACK;")
             throw error
         }
+    }
+
+    public func deleteSnapshots(provider: String) throws {
+        try Self.withStmt(try requireDB(), "DELETE FROM quota_snapshots WHERE provider = ?;") { s in
+            s.bind(1, provider)
+            try s.stepDone()
+        }
+        snapshotsByProvider.removeValue(forKey: provider)
     }
 
     public func markProviderStatus(provider: String, status: QuotaStatus) throws {

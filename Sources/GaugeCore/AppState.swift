@@ -93,8 +93,16 @@ public final class AppState: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.oauthState = state
-                if case .succeeded = state, self.agySyncConfig.enabled && self.agySyncConfig.cloudSyncEnabled {
-                    Task { await self.refreshAgyUsage(includeRemote: true) }
+                if case .succeeded(let target, _, _) = state {
+                    switch target {
+                    case .antigravity:
+                        if self.agySyncConfig.enabled && self.agySyncConfig.cloudSyncEnabled {
+                            Task { await self.refreshAgyUsage(includeRemote: true) }
+                        }
+                    case .colab:
+                        self.avatarMemoryCache.removeValue(forKey: ColabConstants.avatarSlotKey)
+                        self.avatarFailedAt.removeValue(forKey: ColabConstants.avatarSlotKey)
+                    }
                 }
             }
         }
@@ -233,10 +241,6 @@ public final class AppState: ObservableObject {
 
     private func afterSettingsChange(changedKeys: [String]) async {
         await engine.resetCooldown()
-        for (cookieKey, prefix) in [("colab_cookie", "colab"), ("flow_cookie", "flow")] where changedKeys.contains(cookieKey) {
-            try? await store.delete("\(prefix)_auth_state")
-            try? await store.delete("\(prefix)_cookie_fp")
-        }
         if changedKeys.contains(ProxyResolver.proxySettingKey) { await deps.proxy.invalidate() }
         if changedKeys.contains(AppIconChoice.settingKey) {
             iconChoice = AppIconChoice.normalized((try? await store.get(AppIconChoice.settingKey)) ?? nil)
@@ -254,21 +258,7 @@ public final class AppState: ObservableObject {
         await engine.emitOverview()
     }
 
-    // MARK: - Multi-Instance, Account & OAuth Management
-
-    @discardableResult
-    public func createInstance(provider: String, name: String) async throws -> Int {
-        let slot = try await InstanceRegistry.createInstanceSlot(provider: provider, name: name, store: store)
-        await reloadDerivedState()
-        await engine.emitOverview()
-        return slot
-    }
-
-    public func deleteInstance(provider: String, slot: Int) async throws {
-        try await InstanceRegistry.deleteInstanceSlot(provider: provider, slot: slot, store: store)
-        await reloadDerivedState()
-        await engine.refreshNow(provider)
-    }
+    // MARK: - Account & OAuth Management
 
     public func deleteGoogleAccount(slot: Int) async throws {
         guard (1...AntigravityConstants.maxAccounts).contains(slot) else { throw ProviderError.invalidResponse("invalid slot") }
@@ -282,11 +272,37 @@ public final class AppState: ObservableObject {
     }
 
     public func startGoogleOAuth(slot: Int = 1) async {
-        do { onOpenURL?(try await oauth.start(slot: slot).url) }
+        do { onOpenURL?(try await oauth.start(target: .antigravity(slot: slot)).url) }
+        catch is CancellationError { return }
         catch {
             oauthState = .failed(message: error.localizedDescription)
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func startColabOAuth() async {
+        do { onOpenURL?(try await oauth.start(target: .colab).url) }
+        catch is CancellationError { return }
+        catch {
+            oauthState = .failed(message: error.localizedDescription)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func cancelOAuth() async {
+        await oauth.cancel()
+    }
+
+    public func signOutColab() async throws {
+        try await store.delete(ColabConstants.refreshKey)
+        try? await store.delete(ColabConstants.accountKey)
+        try await store.deleteSnapshots(provider: "colab")
+        await engine.invalidateProvider("colab")
+        await deps.flushTokens(for: .colab)
+        avatarMemoryCache.removeValue(forKey: ColabConstants.avatarSlotKey)
+        avatarFailedAt.removeValue(forKey: ColabConstants.avatarSlotKey)
+        await engine.resetCooldown(["colab"])
+        await engine.refreshNow("colab")
     }
 
     // MARK: - Proxy Probe, Appearance, Updater & Avatars

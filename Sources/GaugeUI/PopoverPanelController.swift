@@ -173,9 +173,10 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         appState.isPopoverVisible = true
         let shots: [(String, AppTheme, Bool, String?, CGFloat)] = [
-            ("overview-light.png", .light, false, nil, 892), ("overview-dark.png", .dark, false, nil, 892),
-            ("settings-dark.png", .dark, true, nil, 620), ("settings-light.png", .light, true, "general", 950),
-            ("detail-dark.png", .dark, true, "google/connection", 760),
+            ("overview-light.png", .light, false, nil, 620), ("overview-dark.png", .dark, false, nil, 620),
+            ("settings-dark.png", .dark, true, nil, 560), ("settings-light.png", .light, true, "general", 950),
+            ("detail-dark.png", .dark, true, "google/connection", 560),
+            ("colab-detail-dark.png", .dark, true, "colab/connection", 500),
         ]
         for (name, theme, settings, route, height) in shots {
             appState.setTheme(theme)

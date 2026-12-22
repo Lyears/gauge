@@ -17,7 +17,7 @@ public enum EngineError: Error, LocalizedError, Sendable {
 /// Manages per-provider async scheduling loops, exponential backoff, idle suspension
 /// for unconfigured providers, webhook alerts, and push-based OverviewSnapshot updates.
 public actor QuotaEngine {
-    public static let manualCooldown: TimeInterval = 60, browserCookieCheckInterval: TimeInterval = 10 * 60
+    public static let manualCooldown: TimeInterval = 60
     public static let collectTimeout: TimeInterval = 20, retryBackoff: TimeInterval = 1.5
 
     public let store: any QuotaStore
@@ -29,9 +29,11 @@ public actor QuotaEngine {
     private var loopTasks: [String: Task<Void, Never>] = [:]
     private var wakeContinuations: [String: CheckedContinuation<Void, Never>] = [:]
     private var lastRun: [String: Date] = [:]
-    private var inFlight: Set<String> = []
+    private var inFlightTokens: [String: UInt64] = [:]
+    private var nextInFlightToken: UInt64 = 0
     private var prevStatus: [String: QuotaStatus] = [:]
     private var failures: [String: Int] = [:]
+    private var providerEpochs: [String: UInt64] = [:]
 
     public init(
         store: any QuotaStore, deps: ProviderDeps, providers: [any QuotaProvider],
@@ -79,7 +81,7 @@ public actor QuotaEngine {
                 continue
             }
             let base = await deps.intervalOverride(for: name, default: provider.defaultInterval)
-            let delay = await nextDelay(provider: provider, base: base, failures: failures[name, default: 1], error: err)
+            let delay = Self.backoffDelay(base: base, failures: failures[name, default: 1], error: err)
             let total = delay + Self.jitter(for: name, interval: delay)
             if total > 0 {
                 let timer = Task { [weak self] in
@@ -125,7 +127,7 @@ public actor QuotaEngine {
     public func refreshStale() async {
         guard started else { return }
         let now = Date()
-        for p in providers where !inFlight.contains(p.name) {
+        for p in providers where inFlightTokens[p.name] == nil {
             if prevStatus[p.name] == .unconfigured || prevStatus[p.name] == .expiredAuth {
                 if let rec = p as? any RecoverableProvider, await rec.hasFreshCredentials(deps: deps) {
                     wakeProvider(p.name)
@@ -149,6 +151,18 @@ public actor QuotaEngine {
         }
     }
 
+    /// Invalidates any in-flight collection for `name` so stale results are discarded instead of written back.
+    public func invalidateProvider(_ name: String) async {
+        providerEpochs[name, default: 0] &+= 1
+        lastRun.removeValue(forKey: name)
+        failures.removeValue(forKey: name)
+        prevStatus[name] = .unconfigured
+        if ((try? await store.runs()) ?? []).contains(where: { $0.provider == name }) {
+            try? await store.putRun(ProviderRunState(provider: name, status: .unconfigured))
+        }
+        await emitOverview()
+    }
+
     public func refreshAll(manual: Bool = true) async -> [ProviderRunState] {
         await withTaskGroup(of: ProviderRunState.self) { group in
             for p in providers { group.addTask { await self.runOnce(name: p.name, manual: manual).0 } }
@@ -160,22 +174,34 @@ public actor QuotaEngine {
 
     // MARK: - Single Collection Run
 
+    private func releaseInFlight(_ name: String, token: UInt64) {
+        if inFlightTokens[name] == token { inFlightTokens.removeValue(forKey: name) }
+    }
+
     public func runOnce(name: String, manual: Bool) async -> (ProviderRunState, Error?) {
         guard let provider = providers.first(where: { $0.name == name }) else {
             let err = EngineError.unknownProvider(name)
             return (ProviderRunState(provider: name, status: .error, error: err.localizedDescription), err)
         }
-        if inFlight.contains(name) { return (ProviderRunState(provider: name, status: .running), EngineError.cooldown) }
+        if inFlightTokens[name] != nil { return (ProviderRunState(provider: name, status: .running), EngineError.cooldown) }
         if manual, let last = lastRun[name], Date().timeIntervalSince(last) < Self.manualCooldown {
             return (ProviderRunState(provider: name, status: prevStatus[name] ?? .idle, error: "cooldown"), EngineError.cooldown)
         }
 
-        inFlight.insert(name)
+        let runEpoch = providerEpochs[name, default: 0]
+        nextInFlightToken &+= 1
+        let runToken = nextInFlightToken
+        inFlightTokens[name] = runToken
         let startedTime = Date()
         lastRun[name] = startedTime
-        defer { inFlight.remove(name) }
+        defer { releaseInFlight(name, token: runToken) }
 
         let baseInterval = await deps.intervalOverride(for: name, default: provider.defaultInterval)
+        guard providerEpochs[name, default: 0] == runEpoch else {
+            releaseInFlight(name, token: runToken)
+            await emitOverview()
+            return (ProviderRunState(provider: name, status: prevStatus[name] ?? .unconfigured), ProviderError.notConfigured("provider invalidated"))
+        }
         var run = ProviderRunState(provider: name, status: .running, lastRun: startedTime, nextRun: startedTime.addingTimeInterval(baseInterval))
         try? await store.putRun(run)
         await emitOverview()
@@ -187,6 +213,12 @@ public actor QuotaEngine {
         catch { collectError = error }
         let elapsed = ContinuousClock.now - clockStart
 
+        guard providerEpochs[name, default: 0] == runEpoch else {
+            releaseInFlight(name, token: runToken)
+            await emitOverview()
+            return (ProviderRunState(provider: name, status: prevStatus[name] ?? .unconfigured), ProviderError.notConfigured("provider invalidated"))
+        }
+
         let finished = Date()
         run.lastRun = finished
         run.durationMS = max(0, Int64(elapsed.components.seconds) * 1000 + Int64(elapsed.components.attoseconds / 1_000_000_000_000_000))
@@ -194,7 +226,12 @@ public actor QuotaEngine {
         let isUnconfigured = (collectError as? ProviderError)?.isNotConfigured == true
         failures[name] = (collectError == nil || isUnconfigured) ? 0 : failures[name, default: 0] + 1
         let postInterval = await deps.intervalOverride(for: name, default: provider.defaultInterval)
-        let delay = await nextDelay(provider: provider, base: postInterval, failures: failures[name, default: 0], error: collectError)
+        guard providerEpochs[name, default: 0] == runEpoch else {
+            releaseInFlight(name, token: runToken)
+            await emitOverview()
+            return (ProviderRunState(provider: name, status: prevStatus[name] ?? .unconfigured), ProviderError.notConfigured("provider invalidated"))
+        }
+        let delay = Self.backoffDelay(base: postInterval, failures: failures[name, default: 0], error: collectError)
         run.nextRun = isUnconfigured ? nil : finished.addingTimeInterval(delay)
 
         if let err = collectError {
@@ -242,14 +279,6 @@ public actor QuotaEngine {
         }
     }
 
-    private func nextDelay(provider: any QuotaProvider, base: TimeInterval, failures: Int, error: Error?) async -> TimeInterval {
-        if let provErr = error as? ProviderError, provErr.isExpiredAuth,
-           provider is any RecoverableProvider, await deps.usesBrowserCookies() {
-            return min(base, Self.browserCookieCheckInterval)
-        }
-        return Self.backoffDelay(base: base, failures: failures, error: error)
-    }
-
     public static func backoffDelay(base: TimeInterval, failures: Int, error: Error?) -> TimeInterval {
         guard let error,
               (error as? ProviderError)?.isNotConfigured != true,
@@ -263,8 +292,7 @@ public actor QuotaEngine {
     }
 
     public static func jitter(for name: String, interval: TimeInterval) -> TimeInterval {
-        if name == "colab" || name == "google-flow" { return 60 + Double.random(in: 0..<240) }
-        return interval > 0 ? Double.random(in: 0..<(interval / 20)) : 0
+        interval > 0 ? Double.random(in: 0..<(interval / 20)) : 0
     }
 
     public static func isTransientError(_ error: Error) -> Bool {
@@ -300,11 +328,7 @@ public actor QuotaEngine {
         case .ok: (level, message) = ("info", "recovered")
         case .unconfigured: (level, message) = ("info", "waiting for credentials")
         case .expiredAuth:
-            if providers.first(where: { $0.name == name }) is any RecoverableProvider, await deps.usesBrowserCookies() {
-                (level, message) = ("info", "Chrome session paused; will refresh automatically")
-            } else {
-                (level, message) = ("error", "credentials rejected, update them in settings")
-            }
+            (level, message) = ("error", "credentials rejected, update them in settings")
         default: (level, message) = ("error", run.error.isEmpty ? run.status.rawValue : run.error)
         }
         try? await store.addEvent(provider: name, level: level, message: message)
@@ -338,17 +362,32 @@ public actor QuotaEngine {
     }
 
     public func overview() async -> OverviewSnapshot {
-        let quotas = (try? await store.snapshots()) ?? []
-        let runs = (try? await store.runs()) ?? []
+        let registered = Set(providers.map(\.name))
         let settingsMap = await store.allSettingsSnapshot()
+        let allQuotas = (try? await store.snapshots()) ?? []
+        let allRuns = (try? await store.runs()) ?? []
+        let hasColabOAuth = !(settingsMap[ColabConstants.refreshKey] ?? "").isEmpty
+        let quotas: [QuotaSnapshot]
+        let runs: [ProviderRunState]
+        if registered.isEmpty {
+            quotas = allQuotas
+            runs = allRuns
+        } else {
+            quotas = allQuotas.filter { q in
+                guard registered.contains(q.provider) else { return false }
+                if q.provider == "colab" && !hasColabOAuth { return false }
+                return true
+            }
+            runs = allRuns.filter { registered.contains($0.provider) }
+        }
         let accounts = await deps.accounts()
         let meta = providers.map { ProviderMeta(name: $0.name, title: $0.title, intervalSeconds: Int($0.defaultInterval)) }.sorted { $0.name < $1.name }
         let cooldown = Dictionary(uniqueKeysWithValues: providers.compactMap { p in lastRun[p.name].map { (p.name, $0.addingTimeInterval(Self.manualCooldown)) } })
         let sources = settingsMap["antigravity_source"].flatMap { $0.isEmpty ? nil : ["antigravity": $0] } ?? [:]
         return OverviewSnapshot(
             providers: meta, quotas: quotas, runs: runs, accounts: accounts,
-            settings: Dictionary(uniqueKeysWithValues: settingsMap.keys.map { ($0, true) }),
-            sources: sources, cooldown: cooldown, refreshing: providers.map(\.name).filter { inFlight.contains($0) }.sorted(),
+            settings: Dictionary(uniqueKeysWithValues: settingsMap.map { ($0.key, !$0.value.isEmpty) }),
+            sources: sources, cooldown: cooldown, refreshing: providers.map(\.name).filter { inFlightTokens[$0] != nil }.sorted(),
             layout: LayoutBuilder.build(snapshots: quotas, accounts: accounts, providers: meta, storeSnapshot: settingsMap)
         )
     }

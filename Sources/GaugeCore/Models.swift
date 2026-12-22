@@ -385,10 +385,16 @@ public struct ProxyTestReport: Equatable, Sendable {
     public var candidates: [ProxyCandidate] = []
 }
 
+public enum OAuthTarget: Equatable, Hashable, Sendable {
+    case antigravity(slot: Int)
+    case colab
+    public var slot: Int { if case .antigravity(let s) = self { s } else { 1 } }
+}
+
 public enum OAuthFlowState: Equatable, Sendable {
     case idle
-    case waiting(url: URL, state: String, slot: Int)
-    case succeeded(slot: Int, email: String, message: String)
+    case waiting(url: URL, state: String, target: OAuthTarget)
+    case succeeded(target: OAuthTarget, email: String, message: String)
     case failed(message: String)
 }
 
@@ -441,21 +447,11 @@ public enum SettingsCatalog {
     }
 
     private static let sections: [(id: String, title: String, summary: String, providers: [String], fields: [SettingFieldSpec])] = [
-        ("google", "Google AI", "Antigravity model quota, Flow credits and Colab compute units of the Google account.", ["antigravity", "google-flow", "colab"], [
-            field("browser_cookies", "Read cookies from Chrome", .switch, help: "Flow and Colab reuse the Chrome sign-in. One keychain prompt.", def: "chrome", opts: ["chrome", "off"]),
-            secret("flow_cookie", "Flow cookie", "SID=…; SAPISID=…", multi: true),
-            secret("colab_cookie", "Colab cookie", "SID=…; HSID=…", multi: true),
+        ("google", "Google AI", "Antigravity model quota of the Google account.", ["antigravity"], [
             interval("antigravity", "Antigravity", def: 5, floor: 5),
-            interval("google-flow", "Flow", def: 30, floor: 30),
+        ]),
+        ("colab", "Google Colab", "Colab compute units via Google OAuth.", ["colab"], [
             interval("colab", "Colab", def: 30, floor: 30),
-        ]),
-        ("commandcode", "Command Code", "5-hour and weekly plan windows.", ["commandcode"], [
-            secret("commandcode_api_key", "API key", "user_…", help: "Leave empty to use the Command Code CLI sign-in (~/.commandcode/auth.json)."),
-            interval("commandcode", "Refresh", def: 5, floor: 2),
-        ]),
-        ("opendesign", "Open Design", "Design Plan windows and USD balance.", ["opendesign"], [
-            secret("opendesign_control_key", "Control key", "ck_…", help: "Leave empty to use the Open Design CLI sign-in (~/.amr/config.json)."),
-            interval("opendesign", "Refresh", def: 5, floor: 2),
         ]),
         ("gcp", "Google Cloud", "Billing-export credits and Gemini API call counts.", ["gcp-billing", "gcp-monitoring"], [
             field("gcp_project_id", "Project ID", .text, "my-project"),
@@ -478,21 +474,7 @@ public enum SettingsCatalog {
 
     private static let fieldByKey = Dictionary(uniqueKeysWithValues: sections.flatMap(\.fields).map { ($0.key, $0) })
 
-    public static func instanceFieldSpec(for key: String) -> SettingFieldSpec? {
-        for spec in InstanceRegistry.specs {
-            for slot in 2...InstanceRegistry.maxInstances {
-                if key == InstanceRegistry.instanceKey(base: spec.baseKey, slot: slot) {
-                    return secret(key, spec.label, help: "Leave empty to keep this instance unconfigured.")
-                }
-                if key == InstanceRegistry.instanceNameKey(provider: spec.provider, slot: slot) {
-                    return field(key, "Account name", help: "Shown in the menu bar to tell this account apart.")
-                }
-            }
-        }
-        return nil
-    }
-
-    public static func fieldSpec(for key: String) -> SettingFieldSpec? { fieldByKey[key] ?? instanceFieldSpec(for: key) }
+    public static func fieldSpec(for key: String) -> SettingFieldSpec? { fieldByKey[key] }
 
     public static func validate(field: SettingFieldSpec, value: String) throws {
         switch field.kind {
@@ -514,16 +496,7 @@ public enum SettingsCatalog {
 
     public static func buildSections(storeSnapshot: [String: String]) -> [SettingSectionState] {
         sections.map { s in
-            var specs = s.fields
-            if let inst = InstanceRegistry.spec(for: s.id) {
-                for slot in 2...InstanceRegistry.maxInstances {
-                    let nameKey = InstanceRegistry.instanceNameKey(provider: inst.provider, slot: slot)
-                    let credKey = InstanceRegistry.instanceKey(base: inst.baseKey, slot: slot)
-                    guard !(storeSnapshot[nameKey] ?? "").isEmpty || !(storeSnapshot[credKey] ?? "").isEmpty else { continue }
-                    specs.append(contentsOf: [instanceFieldSpec(for: nameKey), instanceFieldSpec(for: credKey)].compactMap { $0 })
-                }
-            }
-            let fields = specs.map { spec -> SettingFieldState in
+            let fields = s.fields.map { spec -> SettingFieldState in
                 let raw = storeSnapshot[spec.key] ?? ""
                 let masked = raw.count <= 4 ? "••••" : "••••" + raw.suffix(4)
                 return SettingFieldState(spec: spec, value: raw.isEmpty ? spec.defaultValue : (spec.sensitive ? masked : raw), configured: !raw.isEmpty)
@@ -535,16 +508,15 @@ public enum SettingsCatalog {
     public static func providersToRefresh(changedKeys: [String]) -> (targets: [String], all: Bool) {
         let gcp = ["gcp-billing", "gcp-monitoring"]
         let exact: [String: [String]] = [
-            "flow_cookie": ["google-flow"], "colab_cookie": ["colab"], "browser_cookies": ["google-flow", "colab"],
+            "colab_refresh_token": ["colab"],
             "gcp_project_id": gcp, "gcp_billing_table": gcp, "gcp_initial_credits": gcp,
             "gcp_currency": gcp, "google_refresh_token": gcp, "gcp_sa_json": gcp,
         ]
-        let prefixes = [("antigravity_refresh_token", "antigravity"), ("commandcode_api_key", "commandcode"), ("opendesign_control_key", "opendesign")]
         var targets: [String] = []
         for key in changedKeys {
             if key == ProxyResolver.proxySettingKey { return ([], true) }
             if let hit = exact[key] { targets.append(contentsOf: hit) }
-            else if let p = prefixes.first(where: { key == $0.0 || key.hasPrefix($0.0 + "_") }) { targets.append(p.1) }
+            else if key == "antigravity_refresh_token" || key.hasPrefix("antigravity_refresh_token_") { targets.append("antigravity") }
         }
         return (targets, false)
     }

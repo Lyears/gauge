@@ -44,9 +44,10 @@ public struct PopoverRootView: View {
         .onChange(of: appState.isPopoverVisible) { if !$0 { router.clearTransientOnHide() } }
         .onChange(of: appState.oauthState) { state in
             switch state {
-            case .succeeded(_, _, let msg):
+            case .succeeded(let target, _, let msg):
                 let clean = msg.replacingOccurrences(of: #" You can close this tab.*$"#, with: "", options: .regularExpression)
-                router.showToast(clean.isEmpty ? "Google account connected" : clean)
+                let fallback = target == .colab ? "Google Colab connected" : "Google account connected"
+                router.showToast(clean.isEmpty ? fallback : clean)
                 if router.oauthFromAddFlow {
                     router.oauthFromAddFlow = false
                     router.closeSettings()
@@ -162,7 +163,7 @@ public struct PopoverRootView: View {
             let elapsed = ContinuousClock.now - start
             if elapsed < .milliseconds(800) { try? await Task.sleep(for: .milliseconds(800) - elapsed) }
             manualRefreshing = false
-            router.showToast(GaugeFormat.refreshSummaryToast(runs: runs, browserCookiesOn: browserCookiesEnabled(in: appState)))
+            router.showToast(GaugeFormat.refreshSummaryToast(runs: runs))
         }
     }
     private func handleUpdatePillTap() {
@@ -198,8 +199,11 @@ private struct OverviewContentView: View {
     @Environment(\.gaugePalette) private var p
 
     var body: some View {
+        let colabUnconfigured = appState.overview.runs.first(where: { $0.provider == "colab" })?.status == .unconfigured
         let quotas = appState.overview.quotas
+        let hasActiveQuotas = quotas.contains { !($0.provider == "colab" && colabUnconfigured) }
         let groups: [(LayoutGroup, [(LayoutItem, QuotaSnapshot)])] = appState.overview.layout.filter { !$0.hidden }.compactMap { g in
+            if g.id == "colab" && colabUnconfigured { return nil }
             let cards = g.items.filter { !$0.hidden }.compactMap { it in quotas.first(where: { $0.provider == it.provider && $0.metric == it.metric }).map { (it, $0) } }
             return cards.isEmpty ? nil : (g, cards)
         }
@@ -211,7 +215,7 @@ private struct OverviewContentView: View {
                     if idx > 0 { p.divider(inset: 0) }
                     groupSection(entry.0, cards: entry.1)
                 }
-            } else if !quotas.isEmpty {
+            } else if hasActiveQuotas {
                 Text("Every card is hidden. Turn some on in Settings.").font(GaugeFont.sans(12)).foregroundColor(p.muted).padding(.horizontal, 14).padding(.vertical, 10)
             } else { StartupSetupView(appState: appState, router: router) }
 
@@ -225,22 +229,22 @@ private struct OverviewContentView: View {
     }
 
     private func groupSection(_ g: LayoutGroup, cards: [(item: LayoutItem, snap: QuotaSnapshot)]) -> some View {
-        let isSession = g.id == LayoutBuilder.sessionGroupID, isGoogle = GaugeFormat.isGoogleGroup(g.id)
-        let splitStale = cards.contains { $0.snap.provider == "antigravity" }
-        let headerSnaps = splitStale ? cards.filter { !GaugeFormat.isSessionProvider($0.snap.provider) }.map(\.snap) : cards.map(\.snap)
+        let isGoogle = GaugeFormat.isGoogleGroup(g.id)
+        let headerSnaps = cards.map(\.snap)
         let poolsCount = cards.filter { !$0.snap.series.isEmpty }.count
+        let nonGoogleAcct = (cards.first?.snap.account.isEmpty == false ? cards.first!.snap.account : nil) ?? (g.email.isEmpty ? nil : g.email)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(g.title).font(GaugeFont.sans(12.5, weight: .semibold)).foregroundColor(p.text).lineLimit(1)
                 staleBadge(groupID: g.id, snapshots: headerSnaps)
                 Spacer(minLength: 4)
-                if !isGoogle, let acct = cards.first?.snap.account, !acct.isEmpty {
+                if !isGoogle, let acct = nonGoogleAcct, !acct.isEmpty {
                     Text(acct.split(separator: "@").first.map(String.init) ?? acct).font(GaugeFont.sans(11)).foregroundColor(p.faint).lineLimit(1)
                 }
             }
             .padding(.init(top: 9, leading: 14, bottom: 1, trailing: 14)).frame(minHeight: 30)
-            if isGoogle && (!isSession || !g.accountName.isEmpty || !g.email.isEmpty || g.hasPicture) {
-                let slotKey = isSession ? AntigravityConstants.sessionAvatarSlot : (g.avatarSlotKey.isEmpty ? (g.slot > 0 ? String(g.slot) : "") : g.avatarSlotKey)
+            if isGoogle {
+                let slotKey = g.avatarSlotKey.isEmpty ? (g.slot > 0 ? String(g.slot) : "") : g.avatarSlotKey
                 let primary = !g.accountName.isEmpty ? g.accountName : g.email
                 HStack(spacing: 8) {
                     GoogleAvatarView(slotKey: slotKey, name: g.accountName, email: g.email, tier: g.detail, size: 22, appState: appState)
@@ -257,7 +261,7 @@ private struct OverviewContentView: View {
                 if !snap.series.isEmpty {
                     poolCard(snap: snap, label: (item.provider == "antigravity" || poolsCount > 1 || cards.count > 1) ? item.label : "")
                 } else {
-                    miniRow(snap: snap, label: GaugeFormat.shortMetricNames[snap.metric] ?? item.label, groupID: g.id, showStale: splitStale && GaugeFormat.isSessionProvider(snap.provider))
+                    miniRow(snap: snap, label: GaugeFormat.shortMetricNames[snap.metric] ?? item.label)
                 }
             }
         }
@@ -324,15 +328,24 @@ private struct OverviewContentView: View {
         }
     }
 
-    private func miniRow(snap: QuotaSnapshot, label: String, groupID: String, showStale: Bool) -> some View {
+    private func miniRow(snap: QuotaSnapshot, label: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label).font(GaugeFont.sans(12)).foregroundColor(p.muted).lineLimit(1)
-            if showStale { staleBadge(groupID: groupID, snapshots: [snap]) }
             Spacer(minLength: 4)
             if let resetAt = snap.resetAt {
                 let cd = GaugeFormat.countdown(resetAt, now: now)
                 (Text("resets in ").foregroundColor(p.faint) + Text(cd.text).fontWeight(.medium).foregroundColor(cd.soon ? p.warn : p.faint)).font(GaugeFont.sans(10.5).monospacedDigit())
-            } else { Text(GaugeFormat.ago(snap.updatedAt, now: now)).font(GaugeFont.sans(10.5, weight: .medium).monospacedDigit()).foregroundColor(p.faint) }
+            } else if !snap.note.isEmpty {
+                Text(snap.note)
+                    .font(GaugeFont.sans(10.5, weight: .medium).monospacedDigit())
+                    .foregroundColor(p.faint)
+                    .lineLimit(1)
+                    .help("Updated \(GaugeFormat.ago(snap.updatedAt, now: now))")
+            } else {
+                Text(GaugeFormat.ago(snap.updatedAt, now: now))
+                    .font(GaugeFont.sans(10.5, weight: .medium).monospacedDigit())
+                    .foregroundColor(p.faint)
+            }
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(GaugeFormat.number(snap.remaining, unit: snap.unit)).font(GaugeFont.sans(15, weight: .semibold).monospacedDigit()).tracking(-0.3).foregroundColor(p.text)
                 if !snap.unit.isEmpty { Text(snap.unit).font(GaugeFont.sans(10.5, weight: .medium)).foregroundColor(p.muted) }
@@ -346,18 +359,17 @@ private struct OverviewContentView: View {
     private func staleBadge(groupID: String, snapshots: [QuotaSnapshot]) -> some View {
         let stale = snapshots.filter { GaugeFormat.isStale($0) }
         if !stale.isEmpty {
-            let runs = appState.overview.runs, cookiesOn = browserCookiesEnabled(in: appState)
-            let isSoft: (QuotaSnapshot) -> Bool = { sn in GaugeFormat.isAutoCookiePause(provider: sn.provider, status: sn.status, error: runs.first(where: { $0.provider == sn.provider })?.error ?? "", browserCookiesEnabled: cookiesOn) }
-            let soft = stale.allSatisfy(isSoft)
+            let runs = appState.overview.runs
             var seen = Set<String>()
             let parts = stale.filter { seen.insert($0.provider).inserted }.compactMap { sn -> String? in
                 let err = runs.first(where: { $0.provider == sn.provider })?.error ?? ""
-                return isSoft(sn) ? "Waiting on Chrome Google cookie · auto-refreshes when Chrome visits Google" : (sn.status == .expiredAuth ? "Sign-in expired" : (err.isEmpty ? nil : GaugeFormat.friendlyError(err)))
+                return sn.status == .expiredAuth ? "Sign-in expired" : (err.isEmpty ? nil : GaugeFormat.friendlyError(err))
             }
-            let tip = soft ? (parts.first ?? "") : "\(parts.isEmpty ? "Last refresh failed; numbers may be old" : parts.joined(separator: " · ")) — click to open Settings"
-            Button { router.openSettings(routeString: soft ? groupID : "\(groupID)/connection") } label: {
-                Text("stale").font(GaugeFont.sans(10, weight: .semibold)).foregroundColor(soft ? p.warn : p.danger)
-                    .padding(.horizontal, 6).padding(.vertical, 1.5).background((soft ? p.warn : p.danger).opacity(soft ? 0.14 : 0.12)).clipShape(Capsule())
+            let tip = "\(parts.isEmpty ? "Last refresh failed; numbers may be old" : parts.joined(separator: " · ")) — click to open Settings"
+            Button { router.openSettings(routeString: "\(groupID)/connection") } label: {
+                Text("stale").font(GaugeFont.sans(10, weight: .semibold)).foregroundColor(p.danger)
+                    .padding(.horizontal, 6).padding(.vertical, 1.5).background(p.danger.opacity(0.12)).clipShape(Capsule())
+                    .contentShape(Capsule())
             }
             .buttonStyle(.plain).help(tip)
         }
@@ -374,12 +386,13 @@ private struct StartupSetupView: View {
     }
     var body: some View {
         let runs = appState.overview.runs, ideClosed = appState.overview.sources["antigravity"] == "ide_offline"
-        let desc = ["google": "Antigravity, Flow & Colab", "commandcode": "5-hour & weekly plan windows", "opendesign": "Design Plan & USD balance", "gcp": "BigQuery billing & Gemini API"]
+        let desc = ["google": "Antigravity IDE & Cloud Code quota", "colab": "Compute units & burn rate via Google OAuth", "gcp": "BigQuery billing & Gemini API"]
         let words: [QuotaStatus: String] = [.ok: "Ready", .running: "Checking…", .unconfigured: "Set up", .expiredAuth: "Reconnect", .error: "Failed", .idle: "Waiting", .warning: "Low"]
         let rows: [SetupRow] = appState.overview.layout.filter { !$0.providers.isEmpty }.map { g in
             let run = g.providers.compactMap { n in runs.first(where: { $0.provider == n }) }.min { GaugeFormat.severityRank($0.status) < GaugeFormat.severityRank($1.status) }
             let st = run?.status ?? .idle, err = run?.error ?? "", base = GaugeFormat.baseGroupID(g.id)
-            let word = (st == .unconfigured && base == "google") ? (ideClosed ? "IDE closed" : "Sign in") : (words[st] ?? st.rawValue)
+            let word = (st == .unconfigured && base == "google") ? (ideClosed ? "IDE closed" : "Sign in")
+                : ((st == .unconfigured && base == "colab") ? "Sign in" : (words[st] ?? st.rawValue))
             let note = (st == .error || st == .expiredAuth) ? GaugeFormat.friendlyError(err) : ((st == .unconfigured && base == "google") ? "Open the IDE, or sign in with Google" : (desc[base] ?? ""))
             return SetupRow(id: g.id, route: [.unconfigured, .expiredAuth, .error].contains(st) ? "\(g.id)/connection" : g.id, title: g.title, word: word, note: note, detail: err, baseID: base, status: st, network: GaugeFormat.isNetworkError(err))
         }
@@ -387,7 +400,7 @@ private struct StartupSetupView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(network ? "Cannot reach upstream" : (collecting ? "Checking local accounts…" : "Connect a source")).font(GaugeFont.sans(13.5, weight: .semibold)).foregroundColor(p.text)
-                Text(network ? "Your network could not reach the provider API." : (collecting ? "Looking for local IDE, CLI and browser sessions." : "Pick a subscription to start tracking quota.")).font(GaugeFont.sans(11.5)).foregroundColor(p.faint)
+                Text(network ? "Your network could not reach the provider API." : (collecting ? "Looking for local IDE and signed-in accounts." : "Pick a subscription to start tracking quota.")).font(GaugeFont.sans(11.5)).foregroundColor(p.faint)
             }
             .padding(.init(top: 6, leading: 14, bottom: 10, trailing: 14))
             ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
@@ -466,10 +479,4 @@ private struct SyncFooterView: View {
         }
         .font(GaugeFont.sans(11)).padding(.init(top: router.isSettingsOpen ? 6 : 4, leading: router.isSettingsOpen ? 14 : 8, bottom: router.isSettingsOpen ? 8 : 3, trailing: router.isSettingsOpen ? 14 : 8))
     }
-}
-
-@MainActor
-func browserCookiesEnabled(in appState: AppState) -> Bool {
-    guard let f = appState.settingsSections.first(where: { $0.id == "google" })?.fields.first(where: { $0.spec.key == "browser_cookies" }) else { return true }
-    return (f.value.isEmpty ? f.spec.defaultValue : f.value) != "off"
 }

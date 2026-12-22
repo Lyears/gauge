@@ -44,7 +44,7 @@ struct UsagePaceTests {
 
     @Test("MenuBarSummary picks lowest visible 5-hour and weekly percentages while skipping hidden groups/items")
     func menuBarSummaryVisibility() throws {
-        let hiddenSnap = QuotaSnapshot(provider: "commandcode", metric: "plan", label: "Plan", remaining: 5, total: 100, unit: "%", series: [
+        let hiddenSnap = QuotaSnapshot(provider: "antigravity", metric: "gemini_models@2", label: "Gemini", remaining: 5, total: 100, unit: "%", series: [
             QuotaSeries(label: "5-hour", remaining: 5, total: 100, unit: "%"),
         ])
         let visibleSnap = QuotaSnapshot(provider: "antigravity", metric: "claude_models", label: "Claude", remaining: 62, total: 100, unit: "%", series: [
@@ -54,8 +54,8 @@ struct UsagePaceTests {
         let ov = OverviewSnapshot(
             quotas: [hiddenSnap, visibleSnap],
             layout: [
-                LayoutGroup(id: "commandcode", title: "Command Code", providers: ["commandcode"], hidden: true, items: [
-                    LayoutItem(id: "commandcode/plan", label: "Plan", provider: "commandcode", metric: "plan", hidden: false),
+                LayoutGroup(id: "google-2", title: "Google AI", providers: ["antigravity"], hidden: true, items: [
+                    LayoutItem(id: "antigravity/gemini_models@2", label: "Gemini", provider: "antigravity", metric: "gemini_models@2", hidden: false),
                 ]),
                 LayoutGroup(id: "google", title: "Google AI", providers: ["antigravity"], hidden: false, items: [
                     LayoutItem(id: "antigravity/claude_models", label: "Claude", provider: "antigravity", metric: "claude_models", hidden: false),
