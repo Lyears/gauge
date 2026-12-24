@@ -280,28 +280,47 @@ private struct OverviewContentView: View {
                 .padding(.init(top: 5, leading: 14, bottom: 0, trailing: 14))
             }
             ForEach(Array(list.enumerated()), id: \.offset) { _, s in
-                let unit = s.unit.isEmpty ? "%" : s.unit, pct = s.percentRemaining ?? (s.total > 0 ? max(0, min(100, (s.remaining / s.total) * 100)) : 0)
-                let tone: QuotaTone = unit == "%" ? GaugeFormat.tone(for: pct) : .ok, cd = GaugeFormat.countdown(s.resetAt, now: now)
-                let pace = s.percentRemaining.flatMap { UsagePace.evaluate(label: s.label, remainingPercent: $0, resetAt: s.resetAt, now: now) }
+                let unit = s.unit.isEmpty ? "%" : s.unit
+                let rawPct = s.percentRemaining ?? (s.total > 0 ? max(0, min(100, (s.remaining / s.total) * 100)) : 0)
+                let blockedBy = snap.exhaustedParentWindow(for: s)
+                let pct = blockedBy != nil ? 0 : rawPct
+                let displayRemaining = blockedBy != nil ? 0 : s.remaining
+                let tone: QuotaTone = unit == "%" ? (blockedBy != nil ? .ok : GaugeFormat.tone(for: pct)) : .ok
+                let cd = GaugeFormat.countdown(s.resetAt, now: now)
+                let pace = blockedBy == nil ? s.percentRemaining.flatMap { UsagePace.evaluate(label: s.label, remainingPercent: $0, resetAt: s.resetAt, now: now) } : nil
+                let helpText: String = {
+                    if let parent = blockedBy {
+                        let rawStr = GaugeFormat.number(rawPct, unit: "%")
+                        let state = s.resetAt == nil ? "not started" : "resets in \(cd.text)"
+                        return "\(s.label.isEmpty ? "Window" : s.label) bucket is at \(rawStr)% (\(state)), blocked by \(parent) limit"
+                    }
+                    return pace?.summaryText ?? ""
+                }()
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(s.label.isEmpty ? "current" : s.label).font(GaugeFont.sans(12)).foregroundColor(p.muted)
-                        HStack(spacing: 3) {
-                            Text("◷").font(GaugeFont.sans(10)).opacity(0.75)
-                            Text(cd.text).font(GaugeFont.sans(10.5, weight: s.resetAt == nil ? .regular : .medium).monospacedDigit()).foregroundColor(cd.soon ? p.warn : p.faint)
+                        if let parent = blockedBy {
+                            Text("· \(parent) limit")
+                                .font(GaugeFont.sans(10.5, weight: .medium))
+                                .foregroundColor(p.faint)
+                        } else {
+                            HStack(spacing: 3) {
+                                Text("◷").font(GaugeFont.sans(10)).opacity(0.75)
+                                Text(cd.text).font(GaugeFont.sans(10.5, weight: s.resetAt == nil ? .regular : .medium).monospacedDigit()).foregroundColor(cd.soon ? p.warn : p.faint)
+                            }
+                            .foregroundColor(p.faint)
+                            paceBadge(pace)
                         }
-                        .foregroundColor(p.faint)
-                        paceBadge(pace)
                         Spacer(minLength: 4)
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
-                            Text(GaugeFormat.number(s.remaining, unit: unit)).font(GaugeFont.sans(17, weight: .semibold).monospacedDigit()).tracking(-0.5)
-                                .foregroundColor(tone == .danger ? p.danger : (tone == .warning ? p.warn : p.text))
+                            Text(GaugeFormat.number(displayRemaining, unit: unit)).font(GaugeFont.sans(17, weight: .semibold).monospacedDigit()).tracking(-0.5)
+                                .foregroundColor(blockedBy != nil ? p.faint : (tone == .danger ? p.danger : (tone == .warning ? p.warn : p.text)))
                             Text(unit == "%" ? "% left" : unit).font(GaugeFont.sans(10, weight: .medium)).foregroundColor(p.faint)
                         }
                     }
-                    SegmentedMeterBar(percent: pct, tint: tint, tone: tone, expectedRemaining: pace?.expectedRemainingPercent, paceStage: pace?.stage ?? .onTrack)
+                    SegmentedMeterBar(percent: pct, tint: blockedBy != nil ? p.faint : tint, tone: tone, expectedRemaining: pace?.expectedRemainingPercent, paceStage: pace?.stage ?? .onTrack)
                 }
-                .help(pace?.summaryText ?? "")
+                .help(helpText)
                 .padding(.init(top: 2, leading: 14, bottom: 4, trailing: 14))
             }
         }

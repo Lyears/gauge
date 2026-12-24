@@ -2,6 +2,11 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.9] - 2026-12-24
+
+### Improved
+- **Exhausted Parent Window UI Linkage**: When a longer quota window (e.g., `weekly`) in the same model pool reaches `0%`, shorter sibling rows (e.g., `5-hour`) now render as empty `0% left` with a subtle `· weekly limit` indicator instead of a misleading full `100% left` bar. Hover tooltips still expose the raw underlying bucket state, while scoped sub-pools (such as `Argon ·`), menu bar summary metrics, and alert tracking remain unaffected.
+
 ## [0.11.8] - 2026-12-22
 
 ### Fixed

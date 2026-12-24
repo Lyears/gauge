@@ -68,6 +68,45 @@ struct UsagePaceTests {
         #expect(summary.label == "Claude")
     }
 
+    @Test("exhaustedParentWindow blocks shorter sibling windows only when same-scope longer window is at 0%")
+    func exhaustedParentWindowScoping() {
+        let s5h = QuotaSeries(label: "5-hour", remaining: 100, total: 100, unit: "%")
+        let sWeeklyZero = QuotaSeries(label: "weekly", remaining: 0, total: 100, unit: "%")
+        let sWeeklyLow = QuotaSeries(label: "weekly", remaining: 10, total: 100, unit: "%")
+        let sArgon5h = QuotaSeries(label: "Argon · 5-hour", remaining: 100, total: 100, unit: "%")
+        let sArgonWeeklyZero = QuotaSeries(label: "Argon · weekly", remaining: 0, total: 100, unit: "%")
+
+        // Claude exhausted weekly blocks 5-hour, not weekly itself
+        let claude = QuotaSnapshot(provider: "antigravity", metric: "claude_models", label: "Claude", series: [s5h, sWeeklyZero])
+        #expect(claude.exhaustedParentWindow(for: s5h) == "weekly")
+        #expect(claude.exhaustedParentWindow(for: sWeeklyZero) == nil)
+
+        // Non-zero weekly (10%) does NOT block 5-hour
+        let claudeLow = QuotaSnapshot(provider: "antigravity", metric: "claude_models", label: "Claude", series: [s5h, sWeeklyLow])
+        #expect(claudeLow.exhaustedParentWindow(for: s5h) == nil)
+
+        // Scope isolation: Argon · weekly at 0% blocks Argon · 5-hour, not main Gemini 5-hour
+        let geminiWithArgon = QuotaSnapshot(provider: "antigravity", metric: "gemini_models", label: "Gemini", series: [s5h, sWeeklyLow, sArgon5h, sArgonWeeklyZero])
+        #expect(geminiWithArgon.exhaustedParentWindow(for: s5h) == nil)
+        #expect(geminiWithArgon.exhaustedParentWindow(for: sArgon5h) == "weekly")
+
+        // MenuBarSummary still reads raw 5-hour (Gemini 99% unaffected by Claude weekly 0%)
+        let geminiOk = QuotaSnapshot(provider: "antigravity", metric: "gemini_models", label: "Gemini", remaining: 99, total: 100, unit: "%", series: [
+            QuotaSeries(label: "5-hour", remaining: 99, total: 100, unit: "%"),
+            QuotaSeries(label: "weekly", remaining: 55, total: 100, unit: "%"),
+        ])
+        let ov = OverviewSnapshot(
+            quotas: [geminiOk, claude],
+            layout: [LayoutGroup(id: "google", title: "Google AI", providers: ["antigravity"], items: [
+                LayoutItem(id: "antigravity/gemini_models", label: "Gemini", provider: "antigravity", metric: "gemini_models"),
+                LayoutItem(id: "antigravity/claude_models", label: "Claude", provider: "antigravity", metric: "claude_models"),
+            ])]
+        )
+        let bar = MenuBarSummary.from(overview: ov)
+        #expect(bar?.primaryPercent == 99)
+        #expect(bar?.secondaryPercent == 0)
+    }
+
     @Test("QuotaAlertTracker seeds silently, fires once on low/depleted transitions, and alerts on reset recovery")
     func quotaAlertTrackerTransitions() {
         final class Box: @unchecked Sendable {

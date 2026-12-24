@@ -7,6 +7,35 @@ public extension QuotaSnapshot {
     var resolvedSeries: [QuotaSeries] {
         series.isEmpty ? [QuotaSeries(label: label, remaining: remaining, total: total, unit: unit, resetAt: resetAt)] : series
     }
+
+    /// Returns the window name (e.g. `"weekly"`) of the longest sibling window in the same scope
+    /// that is exhausted (`<= 0%`), meaning `series` is effectively blocked even if its shorter
+    /// bucket has reset or not started yet.
+    func exhaustedParentWindow(for series: QuotaSeries) -> String? {
+        guard series.percentRemaining != nil,
+              let dur = UsagePace.windowDuration(for: series.label) else { return nil }
+        let scope = Self.seriesScopePrefix(series.label)
+        return resolvedSeries
+            .compactMap { parent -> (name: String, duration: TimeInterval)? in
+                guard let pct = parent.percentRemaining, pct <= 0.0001,
+                      Self.seriesScopePrefix(parent.label) == scope,
+                      let parentDur = UsagePace.windowDuration(for: parent.label),
+                      parentDur > dur else { return nil }
+                return (Self.seriesWindowName(parent.label), parentDur)
+            }
+            .max(by: { $0.duration < $1.duration })?
+            .name
+    }
+
+    private static func seriesScopePrefix(_ label: String) -> String {
+        guard let dot = label.lastIndex(of: "·") else { return "" }
+        return label[..<dot].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func seriesWindowName(_ label: String) -> String {
+        guard let dot = label.lastIndex(of: "·") else { return label.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return label[label.index(after: dot)...].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 public extension QuotaSeries {
