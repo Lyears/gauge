@@ -114,6 +114,24 @@ public enum LayoutBuilder {
 
     // MARK: - Helpers
 
+    /// Applies a validated `StoredLayout` onto existing materialized `LayoutGroup`s without dropping
+    /// account metadata or newly discovered groups/items.
+    public static func applying(_ stored: StoredLayout, to groups: [LayoutGroup]) -> [LayoutGroup] {
+        let byID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        var out: [LayoutGroup] = []
+        var used = Set<String>()
+        for sg in stored.groups {
+            guard var g = byID[sg.id], used.insert(sg.id).inserted else { continue }
+            g.hidden = sg.hidden
+            g.items = orderedItems(cards: g.items, stored: sg.items)
+            out.append(g)
+        }
+        for g in groups where !used.contains(g.id) {
+            out.append(g)
+        }
+        return out
+    }
+
     private static func orderedItems(cards: [LayoutItem], stored: [StoredItem]) -> [LayoutItem] {
         let present = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         var out: [LayoutItem] = []

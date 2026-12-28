@@ -101,6 +101,24 @@ enum GaugeFormat {
         let d = target.timeIntervalSince(now)
         return d <= 0 ? ("due", false, false) : (duration(d), d <= 3600, d <= 900)
     }
+    static func resetClock(_ target: Date, now: Date, calendar: Calendar = .current) -> String {
+        let fmt = DateFormatter()
+        fmt.calendar = calendar
+        fmt.timeZone = calendar.timeZone
+        if calendar.isDate(target, inSameDayAs: now) {
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.dateFormat = "HH:mm"
+            return "Resets today at \(fmt.string(from: target))"
+        }
+        let days = target.timeIntervalSince(now) / 86_400
+        fmt.locale = Locale(identifier: "en_US")
+        if days > 0 && days < 6.5 {
+            fmt.dateFormat = "EEE HH:mm"
+            return "Resets \(fmt.string(from: target))"
+        }
+        fmt.dateFormat = "MMM d, HH:mm"
+        return "Resets \(fmt.string(from: target))"
+    }
     static func friendlyError(_ message: String) -> String {
         let text = message.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
         if isNetworkError(text) { return "No connection — check proxy settings" }

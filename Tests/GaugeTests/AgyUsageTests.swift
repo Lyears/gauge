@@ -193,6 +193,7 @@ struct AgyUsageTests {
             ("gemini-4-carbon-high", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini 4 Carbon"),
             ("gemini-4-argon", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini 4 Argon"),
             ("gemini-pro-orchestrator-argon", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini Pro Orchestrator Argon"),
+            ("gemini-pro-orchestrator", AgyPricing.Rate(input: 4.00, cacheRead: 0.20, output: 20.00), "Gemini Pro Orchestrator"),
             ("gemini-4-neon-high", AgyPricing.Rate(input: 3.00, cacheRead: 0.15, output: 15.00), "Gemini 4 Neon"),
             ("gemini-pro-orchestrator-neon", AgyPricing.Rate(input: 3.00, cacheRead: 0.15, output: 15.00), "Gemini Pro Orchestrator Neon"),
             ("gemini-4-hydrogen-tiered-xhigh", AgyPricing.Rate(input: 1.50, cacheRead: 0.075, output: 7.50), "Gemini 4 Hydrogen"),

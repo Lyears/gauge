@@ -30,6 +30,9 @@ public enum AgyPricing {
             || m.hasPrefix("gemini-pro-orchestrator-neon") {
             return Rate(input: 3.00, cacheRead: 0.15, output: 15.00)
         }
+        if m == "gemini-pro-orchestrator" || m.hasPrefix("gemini-pro-orchestrator-") {
+            return Rate(input: 4.00, cacheRead: 0.20, output: 20.00)
+        }
         if m.hasPrefix("gemini-4-hydrogen") || m.hasPrefix("gemini-hydrogen")
             || m.hasPrefix("gemini-4-helium") || m.hasPrefix("gemini-helium") {
             return Rate(input: 1.50, cacheRead: 0.075, output: 7.50)

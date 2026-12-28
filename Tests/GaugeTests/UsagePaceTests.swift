@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 @testable import GaugeCore
-import GaugeUI
+@testable import GaugeUI
 import Testing
 
 @Suite("UsagePace, MenuBarSummary & Alerts")
@@ -105,6 +105,17 @@ struct UsagePaceTests {
         let bar = MenuBarSummary.from(overview: ov)
         #expect(bar?.primaryPercent == 99)
         #expect(bar?.secondaryPercent == 0)
+
+        // Reset clock tooltip formats same-day clock, short weekday (<6.5d), and month-day (>=6.5d)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let baseNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 15, minute: 0))!
+        let sameDay = cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 20, minute: 29))!
+        let fourDays = cal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 10, minute: 17))!
+        let tenDays = cal.date(from: DateComponents(year: 2027, month: 1, day: 7, hour: 9, minute: 5))!
+        #expect(GaugeFormat.resetClock(sameDay, now: baseNow, calendar: cal) == "Resets today at 20:29")
+        #expect(GaugeFormat.resetClock(fourDays, now: baseNow, calendar: cal) == "Resets Fri 10:17")
+        #expect(GaugeFormat.resetClock(tenDays, now: baseNow, calendar: cal) == "Resets Jan 7, 09:05")
     }
 
     @Test("QuotaAlertTracker seeds silently, fires once on low/depleted transitions, and alerts on reset recovery")

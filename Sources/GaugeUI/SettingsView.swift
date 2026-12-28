@@ -59,7 +59,7 @@ enum SettingsHelper {
     }
     static func saveLayout(groups: [LayoutGroup], in app: AppState, router: PopoverRouter) {
         let stored = StoredLayout(groups: groups.map { StoredGroup(id: $0.id, hidden: $0.hidden, items: $0.items.map { StoredItem(id: $0.id, hidden: $0.hidden) }) })
-        Task { do { try await app.updateDisplayLayout(stored) } catch { router.showToast(error.localizedDescription) } }
+        app.scheduleDisplayLayoutUpdate(stored) { router.showToast($0.localizedDescription) }
     }
     static func toggleGroupVisibility(id: String, visible: Bool, in app: AppState, router: PopoverRouter) {
         saveLayout(groups: app.overview.layout.map { g in

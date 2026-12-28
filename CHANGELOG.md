@@ -2,6 +2,15 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.10] - 2026-12-28
+
+### Fixed
+- **Race-Free Layout Edits**: `AppState.scheduleDisplayLayoutUpdate` now applies visibility and reorder edits optimistically on the main actor, serializes SQLite writes, and guards against stale background `OverviewSnapshot` emissions overwriting rapid consecutive toggles.
+- **Orchestrator (Carbon) API Pricing**: Priced Antigravity's actual `Orchestrator (Carbon)` model ID (`gemini-pro-orchestrator`) at Carbon rates (`$4.00 / $0.20 / $20.00` per 1M input/cache/output) instead of falling through to generic Gemini pricing, while keeping `gemini-pro-orchestrator-neon` at Neon rates.
+
+### Improved
+- **Local Reset Clock & Weekday Tooltips**: Quota rows now include the exact local reset time and weekday on hover (e.g., `Resets today at 20:29`, `Resets Sun 10:17`, or `Resets Jan 7, 09:05`) alongside pace projections without crowding the single-line card header.
+
 ## [0.11.9] - 2026-12-24
 
 ### Improved

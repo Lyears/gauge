@@ -294,7 +294,14 @@ private struct OverviewContentView: View {
                         let state = s.resetAt == nil ? "not started" : "resets in \(cd.text)"
                         return "\(s.label.isEmpty ? "Window" : s.label) bucket is at \(rawStr)% (\(state)), blocked by \(parent) limit"
                     }
-                    return pace?.summaryText ?? ""
+                    var parts: [String] = []
+                    if let resetAt = s.resetAt, resetAt > now {
+                        parts.append(GaugeFormat.resetClock(resetAt, now: now))
+                    }
+                    if let summary = pace?.summaryText, !summary.isEmpty {
+                        parts.append(summary)
+                    }
+                    return parts.joined(separator: " · ")
                 }()
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -353,7 +360,9 @@ private struct OverviewContentView: View {
             Spacer(minLength: 4)
             if let resetAt = snap.resetAt {
                 let cd = GaugeFormat.countdown(resetAt, now: now)
-                (Text("resets in ").foregroundColor(p.faint) + Text(cd.text).fontWeight(.medium).foregroundColor(cd.soon ? p.warn : p.faint)).font(GaugeFont.sans(10.5).monospacedDigit())
+                (Text("resets in ").foregroundColor(p.faint) + Text(cd.text).fontWeight(.medium).foregroundColor(cd.soon ? p.warn : p.faint))
+                    .font(GaugeFont.sans(10.5).monospacedDigit())
+                    .help(resetAt > now ? GaugeFormat.resetClock(resetAt, now: now) : "")
             } else if !snap.note.isEmpty {
                 Text(snap.note)
                     .font(GaugeFont.sans(10.5, weight: .medium).monospacedDigit())

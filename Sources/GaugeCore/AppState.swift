@@ -41,6 +41,9 @@ public final class AppState: ObservableObject {
     private var avatarFailedAt: [String: Date] = [:]
     private let alertTracker = QuotaAlertTracker()
     private var agyConfigSaveTask: Task<Void, Never>?
+    private var layoutSaveTask: Task<Void, Never>?
+    private var pendingDisplayLayout: StoredLayout?
+    private var layoutRevision: UInt64 = 0
     private var started = false
 
     public init(
@@ -74,8 +77,12 @@ public final class AppState: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let prevPictures = Dictionary(self.overview.accounts.map { (String($0.slot), $0.picture) }, uniquingKeysWith: { _, latest in latest })
-                self.overview = snapshot
-                self.alertTracker.evaluate(snapshot: snapshot, enabled: self.usageNotificationsEnabled)
+                var next = snapshot
+                if let pending = self.pendingDisplayLayout {
+                    next.layout = LayoutBuilder.applying(pending, to: next.layout)
+                }
+                self.overview = next
+                self.alertTracker.evaluate(snapshot: next, enabled: self.usageNotificationsEnabled)
                 for acc in snapshot.accounts {
                     let key = String(acc.slot)
                     if prevPictures[key] != acc.picture {
@@ -253,9 +260,55 @@ public final class AppState: ObservableObject {
         else if !targets.isEmpty { await engine.trigger(targets) }
     }
 
+    @discardableResult
+    public func scheduleDisplayLayoutUpdate(_ layout: StoredLayout, onError: (@MainActor (Error) -> Void)? = nil) -> Task<Void, Never> {
+        let clean = layout.validated()
+        let encoded: String
+        do {
+            encoded = try JSONCoding.encodeString(clean)
+        } catch {
+            onError?(error)
+            return Task {}
+        }
+        layoutRevision &+= 1
+        let myRev = layoutRevision
+        pendingDisplayLayout = clean
+        overview.layout = LayoutBuilder.applying(clean, to: overview.layout)
+
+        let prior = layoutSaveTask
+        let writeTask = Task<Error?, Never> { [store] in
+            _ = await prior?.value
+            do {
+                try await store.set(LayoutBuilder.layoutKey, value: encoded)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        layoutSaveTask = Task { _ = await writeTask.value }
+
+        return Task { @MainActor [weak self] in
+            let err = await writeTask.value
+            guard let self else { return }
+            if let err {
+                if self.layoutRevision == myRev {
+                    self.pendingDisplayLayout = nil
+                    await self.engine.emitOverview()
+                }
+                onError?(err)
+                return
+            }
+            if self.layoutRevision == myRev {
+                await self.engine.emitOverview()
+                if self.layoutRevision == myRev { self.pendingDisplayLayout = nil }
+            }
+        }
+    }
+
     public func updateDisplayLayout(_ layout: StoredLayout) async throws {
-        try await store.set(LayoutBuilder.layoutKey, value: try JSONCoding.encodeString(layout.validated()))
-        await engine.emitOverview()
+        var caught: Error?
+        await scheduleDisplayLayoutUpdate(layout) { caught = $0 }.value
+        if let caught { throw caught }
     }
 
     // MARK: - Account & OAuth Management

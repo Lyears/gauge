@@ -123,6 +123,58 @@ struct EngineLayoutOAuthTests {
 
     // MARK: - LayoutBuilder & StoredLayout.validated()
 
+    @Test("AppState.updateDisplayLayout applies edits optimistically so rapid consecutive layout toggles never clobber each other")
+    @MainActor
+    func rapidLayoutEditsDoNotClobber() async throws {
+        let dir = try makeTempDir(prefix: "gauge-layout-race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try await makeTestStore(in: dir)
+        let deps = ProviderDeps(store: store)
+        let engine = QuotaEngine(store: store, deps: deps, providers: [
+            StubProvider(name: "antigravity", defaultInterval: 300) { _, _ in [] },
+            StubProvider(name: "colab", defaultInterval: 1800) { _, _ in [] },
+        ])
+        let app = AppState(store: store, deps: deps, engine: engine, oauth: OAuthBroker(store: store, deps: deps, engine: engine))
+        await app.start()
+        defer { Task { await app.shutdown() } }
+
+        // Wait briefly for initial overview emission with google + colab + gcp groups
+        for _ in 0..<20 where app.overview.layout.count < 3 {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(app.overview.layout.map(\.id).contains("google"))
+        #expect(app.overview.layout.map(\.id).contains("colab"))
+
+        // Fire two back-to-back layout mutations without awaiting the first:
+        // First hides "colab", second reads app.overview.layout synchronously and hides "gcp".
+        func stored(from groups: [LayoutGroup]) -> StoredLayout {
+            StoredLayout(groups: groups.map {
+                StoredGroup(id: $0.id, hidden: $0.hidden, items: $0.items.map { StoredItem(id: $0.id, hidden: $0.hidden) })
+            })
+        }
+        let edit1 = app.overview.layout.map { g -> LayoutGroup in
+            var c = g; if c.id == "colab" { c.hidden = true }; return c
+        }
+        let t1 = app.scheduleDisplayLayoutUpdate(stored(from: edit1))
+        // Immediately on the same turn without yielding, read app.overview.layout and hide "gcp"
+        let edit2 = app.overview.layout.map { g -> LayoutGroup in
+            var c = g; if c.id == "gcp" { c.hidden = true }; return c
+        }
+        let t2 = app.scheduleDisplayLayoutUpdate(stored(from: edit2))
+        await t1.value
+        await t2.value
+
+        let colab = try #require(app.overview.layout.first { $0.id == "colab" })
+        let gcp = try #require(app.overview.layout.first { $0.id == "gcp" })
+        #expect(colab.hidden == true)
+        #expect(gcp.hidden == true)
+
+        let rawSaved = try #require(await store.get(LayoutBuilder.layoutKey))
+        let persisted = try JSONCoding.decode(StoredLayout.self, from: rawSaved)
+        #expect(persisted.groups.first { $0.id == "colab" }?.hidden == true)
+        #expect(persisted.groups.first { $0.id == "gcp" }?.hidden == true)
+    }
+
     @Test("LayoutBuilder builds standalone Colab group, splits Google accounts, and ignores legacy DB leftovers")
     func layoutBuilderStandaloneColabAndLegacyCompat() async throws {
         let accounts = [
