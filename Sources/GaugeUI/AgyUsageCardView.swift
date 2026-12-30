@@ -301,20 +301,7 @@ struct AgyUsageCardView: View {
             )
         }
 
-        let liveModelsByKey = Dictionary(uniqueKeysWithValues: summary.models.map { ($0.model, $0) })
-        let baseTopModels = Array(baseSummary.models.prefix(5))
-        let displayModels: [AgyModelBreakdown] = isInspecting
-            ? baseTopModels.map { base in
-                if let live = liveModelsByKey[base.model] { return live }
-                return AgyModelBreakdown(
-                    model: base.model,
-                    displayName: base.displayName,
-                    tokens: 0,
-                    calls: 0,
-                    costUSD: 0
-                )
-            }
-            : baseTopModels
+        let displayModels = Array(summary.models.filter { $0.tokens > 0 }.prefix(5))
         let maxModelTokens = max(1, displayModels.map(\.tokens).max() ?? 1)
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -340,7 +327,7 @@ struct AgyUsageCardView: View {
                         .tracking(0.6)
                         .foregroundColor(p.faint)
                     ForEach(displayModels) { model in
-                        modelRow(model, maxTokens: maxModelTokens, dimmed: isInspecting && model.tokens == 0)
+                        modelRow(model, maxTokens: maxModelTokens)
                     }
                 }
             } else if displayTerminals.isEmpty || summary.totalTokens == 0 {

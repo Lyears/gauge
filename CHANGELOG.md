@@ -2,6 +2,12 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.11] - 2026-12-30
+
+### Fixed
+- **Unified `Gemini 4 Helium` Naming & Aggregation**: Canonicalized bare Gemini 4 codenames (such as `gemini-helium-*`) to `gemini-4-helium` in `AgyPricing.normalizedModelKey`, so Helium displays consistently as **Gemini 4 Helium** alongside Neon/Carbon/Hydrogen and merges with `gemini-4-helium-*` entries into a single row.
+- **Hide Unused Models When Inspecting Time Buckets**: Hovering or selecting a specific hour/day bar in **Antigravity Usage** now displays only models with actual token usage in that time window (`tokens > 0`), eliminating misleading `0 / $0.00` placeholder rows from other periods.
+
 ## [0.11.10] - 2026-12-28
 
 ### Fixed

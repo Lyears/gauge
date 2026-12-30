@@ -108,13 +108,26 @@ public enum AgyPricing {
         return inputCost + cacheCost + outputCost
     }
 
-    /// Strips reasoning effort tiers (-high, -xhigh, -tiered, etc.) and date suffixes for clean aggregation.
+    /// Strips reasoning effort tiers (-high, -xhigh, -tiered, etc.) and date suffixes for clean aggregation,
+    /// and canonicalizes bare Gemini 4 codenames (e.g. `gemini-helium` -> `gemini-4-helium`).
     public static func normalizedModelKey(for rawModel: String) -> String {
         let base = stripProviderPrefix(rawModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         guard !base.isEmpty else { return "unknown" }
 
         let stripped = stripEffortAndDateSuffixes(base)
-        return stripped.isEmpty ? base : stripped
+        let key = stripped.isEmpty ? base : stripped
+        return canonicalGemini4Codename(key)
+    }
+
+    private static func canonicalGemini4Codename(_ key: String) -> String {
+        switch key {
+        case "gemini-helium": return "gemini-4-helium"
+        case "gemini-neon": return "gemini-4-neon"
+        case "gemini-carbon": return "gemini-4-carbon"
+        case "gemini-hydrogen": return "gemini-4-hydrogen"
+        case "gemini-argon": return "gemini-4-argon"
+        default: return key
+        }
     }
 
     public static func displayName(for rawModel: String) -> String {
