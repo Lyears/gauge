@@ -2,6 +2,11 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.12] - 2026-12-31
+
+### Fixed
+- **Zero-Jolt Usage Bar Hover**: Anchored the expanded `MODELS` section height with a hidden baseline sizer in `AgyUsageCardView` when inspecting individual hour/day bars, eliminating vertical popover resizing and jitter while still showing only models active in the inspected time window.
+
 ## [0.11.11] - 2026-12-30
 
 ### Fixed

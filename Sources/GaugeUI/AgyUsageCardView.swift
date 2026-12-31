@@ -301,8 +301,12 @@ struct AgyUsageCardView: View {
             )
         }
 
-        let displayModels = Array(summary.models.filter { $0.tokens > 0 }.prefix(5))
+        let baseTopModels = Array(baseSummary.models.filter { $0.tokens > 0 }.prefix(5))
+        let displayModels = isInspecting
+            ? Array(summary.models.filter { $0.tokens > 0 }.prefix(5))
+            : baseTopModels
         let maxModelTokens = max(1, displayModels.map(\.tokens).max() ?? 1)
+        let showModelsArea = !baseTopModels.isEmpty || !displayModels.isEmpty
 
         return VStack(alignment: .leading, spacing: 10) {
             if !displayTerminals.isEmpty {
@@ -317,17 +321,29 @@ struct AgyUsageCardView: View {
                 }
             }
 
-            if !displayModels.isEmpty {
+            if showModelsArea {
                 if !displayTerminals.isEmpty {
                     p.divider(inset: 0, opacity: 0.8)
                 }
-                VStack(alignment: .leading, spacing: 6.5) {
-                    Text("MODELS")
-                        .font(GaugeFont.sans(9.5, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundColor(p.faint)
-                    ForEach(displayModels) { model in
-                        modelRow(model, maxTokens: maxModelTokens)
+                ZStack(alignment: .topLeading) {
+                    if isInspecting, !baseTopModels.isEmpty {
+                        modelsSection(models: baseTopModels, maxTokens: 1)
+                            .hidden()
+                            .accessibilityHidden(true)
+                    }
+                    if !displayModels.isEmpty {
+                        modelsSection(models: displayModels, maxTokens: maxModelTokens)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6.5) {
+                            Text("MODELS")
+                                .font(GaugeFont.sans(9.5, weight: .semibold))
+                                .tracking(0.6)
+                                .foregroundColor(p.faint)
+                            Text("No token activity in this window.")
+                                .font(GaugeFont.sans(11))
+                                .foregroundColor(p.faint)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             } else if displayTerminals.isEmpty || summary.totalTokens == 0 {
@@ -340,6 +356,19 @@ struct AgyUsageCardView: View {
             }
         }
         .padding(.init(top: 10, leading: 12, bottom: 11, trailing: 12))
+    }
+
+    private func modelsSection(models: [AgyModelBreakdown], maxTokens: Int64) -> some View {
+        VStack(alignment: .leading, spacing: 6.5) {
+            Text("MODELS")
+                .font(GaugeFont.sans(9.5, weight: .semibold))
+                .tracking(0.6)
+                .foregroundColor(p.faint)
+            ForEach(models) { model in
+                modelRow(model, maxTokens: maxTokens)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func terminalRow(_ term: AgyTerminalBreakdown, dimmed: Bool = false) -> some View {
