@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Scheduling & Persistence Actor
+// MARK: - Scheduling & Persistence Actor (Imperative Shell over AgySyncMachine)
 
 public actor AgyUsageTracker {
     public static let defaultBaseInterval: TimeInterval = 300
@@ -35,11 +35,8 @@ public actor AgyUsageTracker {
     private let sshDiscover: @Sendable () -> [String]
     private let sshCollect: @Sendable (String) async throws -> AgyUsageShard
 
-    private var cachedShards: [String: AgyUsageShard] = [:]
-    private var syncState = AgySyncState()
+    private var coreState = AgySyncCoreState()
     private var diskStateLoaded = false
-    private var preferredRelayHost: String?
-    private var resolvedOAuthTarget: (project: String, bucket: String)?
     private var snapshot = AgyUsageSnapshot()
     private var lastLocalScanAt: Date?
     private var lastRemoteSyncAt: Date?
@@ -47,9 +44,7 @@ public actor AgyUsageTracker {
     private var inFlightGeneration: UInt64 = 0
     private var cleanupTask: Task<AgyCloudCleanupResult, Never>?
     private var cleanupGeneration: UInt64 = 0
-    private var pendingForceLocal = false
-    private var pendingForceRemote = false
-    private var pendingIncludeRemote = false
+    private var pendingRefresh = AgyPendingRefreshState()
     private var started = false
     private var loopTask: Task<Void, Never>?
     private var onChange: (@Sendable (AgyUsageSnapshot) -> Void)?
@@ -134,9 +129,7 @@ public actor AgyUsageTracker {
         cleanupGeneration &+= 1
         cleanupTask?.cancel()
         cleanupTask = nil
-        pendingForceLocal = false
-        pendingForceRemote = false
-        pendingIncludeRemote = false
+        pendingRefresh = AgyPendingRefreshState()
         if snapshot.status.isRefreshing {
             snapshot.status.isRefreshing = false
             emit()
@@ -151,8 +144,8 @@ public actor AgyUsageTracker {
         ensureDiskStateLoaded()
         let now = clock()
         let intervals = await effectiveIntervals()
-        let needLocal = Self.isIntervalElapsed(since: lastLocalScanAt, now: now, interval: intervals.local)
-        let needRemote = Self.isIntervalElapsed(since: lastRemoteSyncAt, now: now, interval: intervals.remote)
+        let needLocal = AgySyncMachine.isIntervalElapsed(since: lastLocalScanAt, now: now, interval: intervals.local)
+        let needRemote = AgySyncMachine.isIntervalElapsed(since: lastRemoteSyncAt, now: now, interval: intervals.remote)
         guard needLocal || needRemote else { return snapshot }
         return await refresh(includeRemote: needRemote, force: false)
     }
@@ -165,12 +158,11 @@ public actor AgyUsageTracker {
         }
         ensureDiskStateLoaded()
         if let existing = inFlightTask {
-            if force {
-                pendingForceLocal = true
-                if includeRemote { pendingForceRemote = true }
-            } else if includeRemote {
-                pendingIncludeRemote = true
-            }
+            pendingRefresh = AgySyncMachine.enqueueRefresh(
+                pending: pendingRefresh,
+                includeRemote: includeRemote,
+                force: force
+            )
             return await existing.value
         }
 
@@ -215,9 +207,7 @@ public actor AgyUsageTracker {
             }
         }
         while let running = inFlightTask {
-            pendingForceLocal = false
-            pendingForceRemote = false
-            pendingIncludeRemote = false
+            pendingRefresh = AgyPendingRefreshState()
             _ = await running.value
         }
         ensureDiskStateLoaded()
@@ -225,18 +215,11 @@ public actor AgyUsageTracker {
         let config = await AgySyncConfig.load(from: store)
         let discovered = config.autoDiscoverSSH ? sshDiscover() : []
         let relayHosts = candidateRelayHosts(config: config, discovered: discovered)
-
-        var managedKeys = Set<String>()
-        managedKeys.insert(AgyUsageShard.canonicalHostKey(for: config.effectiveDeviceId))
-        if !syncState.lastLocalCanonKey.isEmpty {
-            managedKeys.insert(syncState.lastLocalCanonKey)
-        }
-        for (_, shard) in cachedShards where shard.sourceKind == .local || shard.sourceKind == .ssh {
-            managedKeys.insert(AgyUsageShard.canonicalHostKey(for: shard.deviceId))
-        }
-        for host in discovered + config.extraSSHHosts where AgySSHScanner.isValidSSHHost(host) {
-            managedKeys.insert(AgyUsageShard.canonicalHostKey(for: host))
-        }
+        let managedKeys = AgySyncMachine.cleanupManagedKeys(
+            state: coreState,
+            config: config,
+            discovered: discovered
+        )
 
         snapshot.status.isCleaningUpCloud = true
         snapshot.status.cloudSyncError = nil
@@ -245,42 +228,18 @@ public actor AgyUsageTracker {
         let result = await gcsSync.cleanup(
             canonicalKeys: managedKeys,
             relayHosts: relayHosts,
-            preferredTarget: resolvedOAuthTarget
+            preferredTarget: coreState.resolvedTarget?.tuple
         )
 
-        cachedShards = cachedShards.filter { $0.value.sourceKind != .cloud }
-        clearSyncState()
+        applyTransition(AgySyncMachine.applyCloudSyncDisabled(state: coreState))
         try? await store.delete(AgySyncConfig.legacyGCSBucketKey)
         try? await store.delete(AgySyncConfig.legacyGCSProjectKey)
 
-        snapshot.shards = orderedShards()
+        snapshot.shards = AgySyncMachine.orderedShards(from: coreState.cachedShards)
         snapshot.status.isCleaningUpCloud = false
-        snapshot.status.needsCloudSignIn = false
-        snapshot.status.cloudSyncStatus = "Off"
-        snapshot.status.cloudSyncBucket = ""
-        snapshot.status.cloudSyncRelay = ""
-        snapshot.status.cloudSyncError = nil
         persistCachedShards()
         emit()
         return result
-    }
-
-    private func activeSSHHosts(config: AgySyncConfig, discovered: [String]) -> (hosts: [String], disabledKeys: Set<String>) {
-        let disabledSet = Set(config.disabledSSHHosts)
-        let disabledKeys = Set(config.disabledSSHHosts.map { AgyUsageShard.canonicalHostKey(for: $0) })
-
-        var hosts: [String] = []
-        var seen = Set<String>()
-        for h in discovered + config.extraSSHHosts {
-            let trimmed = h.trimmingCharacters(in: .whitespacesAndNewlines)
-            let canon = AgyUsageShard.canonicalHostKey(for: trimmed)
-            guard AgySSHScanner.isValidSSHHost(trimmed),
-                  !disabledSet.contains(trimmed),
-                  !disabledKeys.contains(canon),
-                  seen.insert(trimmed).inserted else { continue }
-            hosts.append(trimmed)
-        }
-        return (hosts, disabledKeys)
     }
 
     private func candidateRelayHosts(
@@ -289,23 +248,12 @@ public actor AgyUsageTracker {
         deprioritized: Set<String> = []
     ) -> [String] {
         let autoHosts = discovered ?? (config.autoDiscoverSSH ? sshDiscover() : [])
-        let active = activeSSHHosts(config: config, discovered: autoHosts).hosts
-
-        var healthy: [String] = []
-        var degraded: [String] = []
-        for host in active {
-            if deprioritized.contains(host) {
-                degraded.append(host)
-            } else {
-                healthy.append(host)
-            }
-        }
-
-        if let pref = preferredRelayHost, let idx = healthy.firstIndex(of: pref), idx > 0 {
-            healthy.remove(at: idx)
-            healthy.insert(pref, at: 0)
-        }
-        return healthy + degraded
+        let activeHosts = AgySyncMachine.activeSSHHosts(config: config, discovered: autoHosts).hosts
+        return AgySyncMachine.candidateRelayHosts(
+            activeHosts: activeHosts,
+            preferredRelayHost: coreState.preferredRelayHost,
+            deprioritized: deprioritized
+        )
     }
 
     private func runRefreshLoop(initialIncludeRemote: Bool, initialForce: Bool, generation: UInt64) async -> AgyUsageSnapshot {
@@ -314,27 +262,19 @@ public actor AgyUsageTracker {
                 inFlightTask = nil
             }
         }
-        var nextIncludeRemote = initialIncludeRemote
-        var nextForce = initialForce
+        var nextRequest = AgyRefreshRequest(includeRemote: initialIncludeRemote, force: initialForce)
 
         while true {
-            _ = await performSingleRefresh(includeRemote: nextIncludeRemote, force: nextForce, generation: generation)
+            _ = await performSingleRefresh(
+                includeRemote: nextRequest.includeRemote,
+                force: nextRequest.force,
+                generation: generation
+            )
             if isCancelledOrSuperseded(generation) { break }
-            if pendingForceLocal || pendingForceRemote {
-                nextIncludeRemote = pendingForceRemote || pendingIncludeRemote
-                nextForce = true
-                pendingForceLocal = false
-                pendingForceRemote = false
-                pendingIncludeRemote = false
-                continue
-            }
-            if pendingIncludeRemote {
-                nextIncludeRemote = true
-                nextForce = false
-                pendingIncludeRemote = false
-                continue
-            }
-            break
+            let consumed = AgySyncMachine.consumePendingRefresh(pendingRefresh)
+            pendingRefresh = consumed.remaining
+            guard let pendingNext = consumed.next else { break }
+            nextRequest = pendingNext
         }
         return snapshot
     }
@@ -351,8 +291,8 @@ public actor AgyUsageTracker {
         let now = clock()
         let intervals = await effectiveIntervals()
         if isCancelledOrSuperseded(generation) { return snapshot }
-        let runLocal = force || Self.isIntervalElapsed(since: lastLocalScanAt, now: now, interval: intervals.local)
-        let runRemote = includeRemote && (force || Self.isIntervalElapsed(since: lastRemoteSyncAt, now: now, interval: intervals.remote))
+        let runLocal = force || AgySyncMachine.isIntervalElapsed(since: lastLocalScanAt, now: now, interval: intervals.local)
+        let runRemote = includeRemote && (force || AgySyncMachine.isIntervalElapsed(since: lastRemoteSyncAt, now: now, interval: intervals.remote))
         guard runLocal || runRemote else { return snapshot }
 
         snapshot.status.isRefreshing = true
@@ -374,17 +314,17 @@ public actor AgyUsageTracker {
             let scanNow = clock()
             let report = await localScanner.scan(deviceId: localId, deviceName: localName, now: scanNow)
             if isCancelledOrSuperseded(generation) { return snapshot }
-            cachedShards = cachedShards.filter { key, shard in
+            coreState.cachedShards = coreState.cachedShards.filter { key, shard in
                 if shard.sourceKind == .local { return key == report.shard.deviceId }
                 if shard.sourceKind == .cloud { return AgyUsageShard.canonicalHostKey(for: key) != localCanonKey }
                 return true
             }
-            cachedShards[report.shard.deviceId] = report.shard
+            coreState.cachedShards[report.shard.deviceId] = report.shard
             if report.shard.hasAnyUsage {
                 activeShardsForUpload.append(report.shard)
             }
             lastLocalScanAt = scanNow
-        } else if let existingLocal = cachedShards[localId], existingLocal.hasAnyUsage {
+        } else if let existingLocal = coreState.cachedShards[localId], existingLocal.hasAnyUsage {
             activeShardsForUpload.append(existingLocal)
         }
 
@@ -394,16 +334,16 @@ public actor AgyUsageTracker {
             snapshot.status.discoveredSSHHosts = discovered
             snapshot.status.explicitSSHHosts = Set(config.extraSSHHosts)
 
-            let (targetHosts, disabledKeys) = activeSSHHosts(config: config, discovered: discovered)
+            let (targetHosts, disabledKeys) = AgySyncMachine.activeSSHHosts(config: config, discovered: discovered)
             var targetHostByKey: [String: String] = [:]
             var targetSSHIds = Set<String>()
-            for h in targetHosts {
-                targetHostByKey[AgyUsageShard.canonicalHostKey(for: h)] = h
-                targetSSHIds.insert(AgyUsageShard.sanitizeDeviceId("ssh-\(h)"))
+            for host in targetHosts {
+                targetHostByKey[AgyUsageShard.canonicalHostKey(for: host)] = host
+                targetSSHIds.insert(AgyUsageShard.sanitizeDeviceId("ssh-\(host)"))
             }
 
             // Prune removed/disabled/empty remote shards; retain offline cache only for active targets with history.
-            cachedShards = cachedShards.filter { key, shard in
+            coreState.cachedShards = coreState.cachedShards.filter { key, shard in
                 let canon = AgyUsageShard.canonicalHostKey(for: key)
                 if shard.sourceKind != .local && !shard.hasAnyUsage {
                     return false
@@ -438,14 +378,14 @@ public actor AgyUsageTracker {
                     switch res {
                     case .success(let shard):
                         let hostCanon = AgyUsageShard.canonicalHostKey(for: shard.deviceId)
-                        cachedShards = cachedShards.filter { k, v in
+                        coreState.cachedShards = coreState.cachedShards.filter { k, v in
                             !(v.sourceKind == .cloud && AgyUsageShard.canonicalHostKey(for: k) == hostCanon)
                         }
                         if shard.hasAnyUsage {
-                            cachedShards[shard.deviceId] = shard
+                            coreState.cachedShards[shard.deviceId] = shard
                             activeShardsForUpload.append(shard)
                         } else {
-                            cachedShards.removeValue(forKey: shard.deviceId)
+                            coreState.cachedShards.removeValue(forKey: shard.deviceId)
                             emptySSHKeys.insert(hostCanon)
                         }
                     case .failure(let err):
@@ -456,10 +396,16 @@ public actor AgyUsageTracker {
             }
             snapshot.status.sshErrors = sshErrors
 
-            // Re-check latest cloudSyncEnabled & queued cleanup after slow SSH probes so we never upload after OFF.
+            // Re-check latest cloudSyncEnabled & queued cleanup after slow SSH probes so we never upload after OFF
+            // and never wipe `resolvedTarget` / `lastLocalCanonKey` before queued cleanup runs.
             let latestConfig = await AgySyncConfig.load(from: store)
             if isCancelledOrSuperseded(generation) { return snapshot }
-            if cleanupTask == nil && latestConfig.enabled && latestConfig.cloudSyncEnabled {
+            switch AgySyncMachine.decidePostSSHExit(
+                cleanupQueued: cleanupTask != nil,
+                latestEnabled: latestConfig.enabled,
+                latestCloudSyncEnabled: latestConfig.cloudSyncEnabled
+            ) {
+            case .sync:
                 await performCloudSync(
                     config: latestConfig,
                     discovered: discovered,
@@ -473,20 +419,16 @@ public actor AgyUsageTracker {
                     generation: generation
                 )
                 if isCancelledOrSuperseded(generation) { return snapshot }
-            } else if cleanupTask == nil && !latestConfig.cloudSyncEnabled {
-                cachedShards = cachedShards.filter { $0.value.sourceKind != .cloud }
-                clearSyncState()
-                snapshot.status.needsCloudSignIn = false
-                snapshot.status.cloudSyncStatus = "Off"
-                snapshot.status.cloudSyncBucket = ""
-                snapshot.status.cloudSyncRelay = ""
-                snapshot.status.cloudSyncError = nil
+            case .disableAndClearState:
+                applyTransition(AgySyncMachine.applyCloudSyncDisabled(state: coreState))
+            case .skipPreserveState:
+                break
             }
             lastRemoteSyncAt = clock()
         }
 
         if isCancelledOrSuperseded(generation) { return snapshot }
-        snapshot.shards = orderedShards()
+        snapshot.shards = AgySyncMachine.orderedShards(from: coreState.cachedShards)
         snapshot.status.lastSyncedAt = clock()
         snapshot.status.isRefreshing = false
         persistCachedShards()
@@ -506,380 +448,114 @@ public actor AgyUsageTracker {
         generation: UInt64
     ) async {
         do {
-            let syncNow = clock()
-            let hasKnownBucket = !syncState.lastUploadedBucket.isEmpty
-
-            var freshKeys = Set(activeShardsForUpload.map { AgyUsageShard.canonicalHostKey(for: $0.deviceId) })
-            freshKeys.insert(localCanonKey)
-            freshKeys.formUnion(emptySSHKeys)
-
-            // If this Mac's deviceName (and thus canonical ID) changed, exclude the retired key from remote merge
-            // so we never re-download our own old shard as a duplicate `.cloud` peer, and delete it after upload.
-            let retiredLocalKey: String? = (!syncState.lastLocalCanonKey.isEmpty
-                && syncState.lastLocalCanonKey != localCanonKey
-                && hasKnownBucket)
-                ? syncState.lastLocalCanonKey
-                : nil
-            if let retired = retiredLocalKey {
-                freshKeys.insert(retired)
-                cachedShards = cachedShards.filter { key, shard in
-                    guard shard.sourceKind == .cloud else { return true }
-                    return AgyUsageShard.canonicalHostKey(for: key) != retired
-                        && AgyUsageShard.canonicalHostKey(for: shard.deviceId) != retired
+            let decision = AgySyncMachine.planCloudSync(
+                state: coreState,
+                cleanupQueued: cleanupTask != nil,
+                enabled: config.enabled,
+                cloudSyncEnabled: config.cloudSyncEnabled,
+                activeShardsForUpload: activeShardsForUpload,
+                localCanonKey: localCanonKey,
+                disabledKeys: disabledKeys,
+                emptySSHKeys: emptySSHKeys,
+                force: force,
+                now: clock(),
+                minUploadInterval: minUploadInterval,
+                discoveryInterval: discoveryInterval
+            )
+            guard case .sync(let plan) = decision else {
+                if case .skip(let clearState) = decision, clearState {
+                    applyTransition(AgySyncMachine.applyCloudSyncDisabled(state: coreState))
                 }
-                syncState.knownRemoteKeys.removeAll { $0 == retired }
-                syncState.remoteETags.removeValue(forKey: retired)
-                syncState.lastUploadedHashes.removeValue(forKey: retired)
-                syncState.lastUploadedAt.removeValue(forKey: retired)
+                return
             }
 
-            // Change-gated + coalesced upload:
-            // 1. NEVER upload a shard whose digest already matches lastUploadedHashes[canon] for the same bucket.
-            // 2. On background ticks (force == false), coalesce dirty writes within minUploadInterval.
-            var shardsToUpload: [AgyUsageShard] = []
-            var pendingHashes: [(String, String)] = []
-            var allHashes: [(String, String)] = []
-            for shard in activeShardsForUpload {
-                let canon = AgyUsageShard.canonicalHostKey(for: shard.deviceId)
-                let digest = Self.shardDigest(shard)
-                allHashes.append((canon, digest))
-                if hasKnownBucket && syncState.lastUploadedHashes[canon] == digest {
-                    continue
-                }
-                if !force && hasKnownBucket, let lastUp = syncState.lastUploadedAt[canon] {
-                    let elapsed = syncNow.timeIntervalSince(lastUp)
-                    if elapsed >= 0 && elapsed < minUploadInterval {
-                        continue
-                    }
-                }
-                shardsToUpload.append(shard)
-                pendingHashes.append((canon, digest))
-            }
-            var uploadedKeys = Set(shardsToUpload.map { AgyUsageShard.canonicalHostKey(for: $0.deviceId) })
-
+            coreState = plan.preparedState
             let relayHosts = candidateRelayHosts(
                 config: config,
                 discovered: discovered,
                 deprioritized: Set(sshErrors.keys)
             )
 
-            // Discovery cadence: trigger ListObjects only on first init, after discoveryInterval, or on manual Refresh.
-            let discoveryIsFresh: Bool
-            if hasKnownBucket, let lastListed = syncState.lastListedAt {
-                let elapsed = syncNow.timeIntervalSince(lastListed)
-                discoveryIsFresh = elapsed >= 0 && elapsed < discoveryInterval
-            } else {
-                discoveryIsFresh = false
-            }
-            let shouldDiscover = force || !discoveryIsFresh
-
-            let cachedCanonicalKeys = Set(
-                cachedShards.values.filter(\.hasAnyUsage).map { AgyUsageShard.canonicalHostKey(for: $0.deviceId) }
-            )
-            let hintKnownKeys = syncState.knownRemoteKeys.filter { key in
-                !key.isEmpty && !freshKeys.contains(key) && !disabledKeys.contains(key)
-            }
-            var hintETags: [String: String] = [:]
-            for (key, etag) in syncState.remoteETags {
-                // Only send If-None-Match when we actually hold the cached shard body locally.
-                guard !etag.isEmpty,
-                      !freshKeys.contains(key),
-                      !disabledKeys.contains(key),
-                      cachedCanonicalKeys.contains(key) else { continue }
-                hintETags[key] = etag
-            }
-            let hints = AgyCloudSyncHints(
-                knownRemoteKeys: hintKnownKeys,
-                knownETags: hintETags,
-                forceDiscovery: shouldDiscover,
-                allowSkipListObjects: !shouldDiscover
-            )
-
             let initialOutcome = try await gcsSync.sync(
-                localShards: shardsToUpload,
-                skipCanonicalKeys: freshKeys,
+                localShards: plan.shardsToUpload,
+                skipCanonicalKeys: plan.skipCanonicalKeys,
                 relayHosts: relayHosts,
-                preferredTarget: resolvedOAuthTarget,
-                hints: hints
+                preferredTarget: plan.preferredTarget?.tuple,
+                hints: plan.hints
             )
             if isCancelledOrSuperseded(generation) { return }
 
-            // Backfill skipped shards on bucket switch (without duplicate ListObjects when initial discovery ran)
-            // OR when discovery reports an active local/SSH shard missing (recreated same-name bucket / external delete).
-            var bucketSwitched = false
-            var effectiveOutcome = initialOutcome
-            if case .synced(var initialResult) = initialOutcome {
-                let switched = !initialResult.bucket.isEmpty
-                    && !syncState.lastUploadedBucket.isEmpty
-                    && syncState.lastUploadedBucket != initialResult.bucket
-                let backfillTarget = initialResult.project.isEmpty
-                    ? resolvedOAuthTarget
-                    : (initialResult.project, initialResult.bucket)
+            let followUp = AgySyncMachine.planPostSyncFollowUp(
+                plan: plan,
+                initialOutcome: initialOutcome,
+                activeShardsForUpload: activeShardsForUpload
+            )
 
-                if switched {
-                    bucketSwitched = true
-                    let missing = activeShardsForUpload.filter {
-                        !uploadedKeys.contains(AgyUsageShard.canonicalHostKey(for: $0.deviceId))
-                    }
-                    if !initialResult.didDiscover {
-                        effectiveOutcome = try await gcsSync.sync(
-                            localShards: missing,
-                            skipCanonicalKeys: freshKeys,
-                            relayHosts: relayHosts,
-                            preferredTarget: backfillTarget,
-                            hints: AgyCloudSyncHints(
-                                knownRemoteKeys: [],
-                                knownETags: [:],
-                                forceDiscovery: true,
-                                allowSkipListObjects: false
-                            )
-                        )
-                        if isCancelledOrSuperseded(generation) { return }
-                    } else if !missing.isEmpty {
-                        // Discovery already ran on the new bucket; perform upload-only backfill (0 extra ListObjects).
-                        let backfillOutcome = try await gcsSync.sync(
-                            localShards: missing,
-                            skipCanonicalKeys: freshKeys,
-                            relayHosts: relayHosts,
-                            preferredTarget: backfillTarget,
-                            hints: AgyCloudSyncHints(
-                                knownRemoteKeys: [],
-                                knownETags: [:],
-                                forceDiscovery: false,
-                                allowSkipListObjects: true
-                            )
-                        )
-                        if isCancelledOrSuperseded(generation) { return }
-                        if case .synced(let backfillResult) = backfillOutcome {
-                            initialResult.uploaded += backfillResult.uploaded
-                            if var present = initialResult.presentSkippedKeys {
-                                for s in missing { present.insert(AgyUsageShard.canonicalHostKey(for: s.deviceId)) }
-                                initialResult.presentSkippedKeys = present
-                            }
-                            effectiveOutcome = .synced(initialResult)
-                        } else {
-                            effectiveOutcome = backfillOutcome
-                        }
-                    }
-                    pendingHashes = allHashes
-                    for s in missing { uploadedKeys.insert(AgyUsageShard.canonicalHostKey(for: s.deviceId)) }
-                } else if initialResult.didDiscover, let presentSkipped = initialResult.presentSkippedKeys {
-                    let missingRemote = activeShardsForUpload.filter { shard in
-                        let canon = AgyUsageShard.canonicalHostKey(for: shard.deviceId)
-                        return !uploadedKeys.contains(canon) && !presentSkipped.contains(canon)
-                    }
-                    if !missingRemote.isEmpty {
-                        let backfillOutcome = try await gcsSync.sync(
-                            localShards: missingRemote,
-                            skipCanonicalKeys: freshKeys,
-                            relayHosts: relayHosts,
-                            preferredTarget: backfillTarget,
-                            hints: AgyCloudSyncHints(
-                                knownRemoteKeys: [],
-                                knownETags: [:],
-                                forceDiscovery: false,
-                                allowSkipListObjects: true
-                            )
-                        )
-                        if isCancelledOrSuperseded(generation) { return }
-                        if case .synced(let backfillResult) = backfillOutcome {
-                            initialResult.uploaded += backfillResult.uploaded
-                            var updatedPresent = presentSkipped
-                            for shard in missingRemote {
-                                let canon = AgyUsageShard.canonicalHostKey(for: shard.deviceId)
-                                updatedPresent.insert(canon)
-                                uploadedKeys.insert(canon)
-                                pendingHashes.append((canon, Self.shardDigest(shard)))
-                            }
-                            initialResult.presentSkippedKeys = updatedPresent
-                            effectiveOutcome = .synced(initialResult)
-                        }
-                    }
-                }
+            let backfillOutcome: AgyCloudSyncOutcome?
+            switch followUp.backfill {
+            case .none:
+                backfillOutcome = nil
+            case .bucketSwitchDiscoverAndUpload(let shards, let skipKeys, let hints, let target),
+                 .bucketSwitchUploadOnly(let shards, let skipKeys, let hints, let target),
+                 .selfHealUploadOnly(let shards, let skipKeys, let hints, let target):
+                backfillOutcome = try await gcsSync.sync(
+                    localShards: shards,
+                    skipCanonicalKeys: skipKeys,
+                    relayHosts: relayHosts,
+                    preferredTarget: target?.tuple,
+                    hints: hints
+                )
+                if isCancelledOrSuperseded(generation) { return }
             }
 
-            switch effectiveOutcome {
-            case .synced(let result):
-                let isNonSSHRelay = result.relay == "local gcloud" || result.relay == "Google sign-in" || result.relay == "GCP ADC"
-                preferredRelayHost = isNonSSHRelay ? nil : result.relay
-                if !result.project.isEmpty && !result.bucket.isEmpty {
-                    resolvedOAuthTarget = (result.project, result.bucket)
-                }
+            let execution = AgySyncMachine.mergeBackfillOutcome(
+                plan: plan,
+                initialOutcome: initialOutcome,
+                followUp: followUp,
+                backfillOutcome: backfillOutcome
+            )
 
-                let completedAt = clock()
-                let previousKnownKeys = syncState.knownRemoteKeys
-                let previousETags = syncState.remoteETags
-                let switched = bucketSwitched || (!result.bucket.isEmpty && !syncState.lastUploadedBucket.isEmpty && syncState.lastUploadedBucket != result.bucket)
-
-                // After new shard is uploaded on the same bucket, delete any retired local shard from an earlier deviceName rename.
-                var retiredCleanedOrAbsent = (retiredLocalKey == nil) || switched
-                if !switched, let retired = retiredLocalKey {
-                    if result.didDiscover, let present = result.presentSkippedKeys, !present.contains(retired) {
-                        retiredCleanedOrAbsent = true
-                    } else {
-                        let cleanupRes = await gcsSync.cleanup(
-                            canonicalKeys: [retired],
-                            relayHosts: relayHosts,
-                            preferredTarget: result.project.isEmpty ? resolvedOAuthTarget : (result.project, result.bucket)
-                        )
-                        if isCancelledOrSuperseded(generation) { return }
-                        retiredCleanedOrAbsent = cleanupRes.remoteReached
-                    }
-                }
-                if switched {
-                    syncState.resetForBucketSwitch(bucket: result.bucket, project: result.project)
-                    cachedShards = cachedShards.filter { $0.value.sourceKind != .cloud }
-                } else {
-                    if !result.bucket.isEmpty { syncState.lastUploadedBucket = result.bucket }
-                    if !result.project.isEmpty { syncState.lastUploadedProject = result.project }
-                }
-                for (k, d) in pendingHashes {
-                    syncState.lastUploadedHashes[k] = d
-                    syncState.lastUploadedAt[k] = completedAt
-                }
-                if result.didDiscover {
-                    syncState.lastListedAt = completedAt
-                }
-                if retiredCleanedOrAbsent {
-                    if !result.bucket.isEmpty {
-                        syncState.lastLocalCanonKey = localCanonKey
-                    }
-                } else if let retired = retiredLocalKey {
-                    syncState.lastLocalCanonKey = retired
-                }
-
-                // Single-pass prune of deleted (404) or vanished (authoritative discovery) `.cloud` shards.
-                var liveDiscovered: Set<String>? = nil
-                if result.didDiscover {
-                    var live = Set(result.knownRemoteKeys.map { AgyUsageShard.canonicalHostKey(for: $0) })
-                    live.formUnion(result.unchangedKeys.map { AgyUsageShard.canonicalHostKey(for: $0) })
-                    for shard in result.shards {
-                        live.insert(AgyUsageShard.canonicalHostKey(for: shard.deviceId))
-                    }
-                    liveDiscovered = live
-                }
-                if !result.missingKeys.isEmpty || liveDiscovered != nil {
-                    cachedShards = cachedShards.filter { key, shard in
-                        guard shard.sourceKind == .cloud else { return true }
-                        let k1 = AgyUsageShard.canonicalHostKey(for: key)
-                        let k2 = AgyUsageShard.canonicalHostKey(for: shard.deviceId)
-                        if result.missingKeys.contains(k1) || result.missingKeys.contains(k2) { return false }
-                        if let live = liveDiscovered, !live.contains(k1) && !live.contains(k2) { return false }
-                        return true
-                    }
-                }
-
-                // Merge downloaded/updated remote shards; 304 unchanged shards remain preserved in cachedShards.
-                // For `.cloud` replacing `.cloud`, GCS is authoritative (accept unconditionally so peer clock skew cannot desync ETag & body).
-                var emptyDownloadedKeys = Set<String>()
-                for shard in result.shards {
-                    let canon = AgyUsageShard.canonicalHostKey(for: shard.deviceId)
-                    guard shard.hasAnyUsage else {
-                        emptyDownloadedKeys.insert(canon)
-                        continue
-                    }
-                    if freshKeys.contains(canon) || disabledKeys.contains(canon) { continue }
-                    if let sshHost = targetHostByKey[canon] {
-                        let sshId = AgyUsageShard.sanitizeDeviceId("ssh-\(sshHost)")
-                        if let existing = cachedShards[sshId], existing.updatedAt > shard.updatedAt {
-                            continue
-                        }
-                        cachedShards.removeValue(forKey: shard.deviceId)
-                        var adopted = shard
-                        adopted.deviceId = sshId
-                        adopted.deviceName = sshHost
-                        adopted.sourceKind = .ssh
-                        cachedShards[sshId] = adopted
-                        continue
-                    }
-                    if let existingPair = cachedShards.first(where: { AgyUsageShard.canonicalHostKey(for: $0.key) == canon }) {
-                        if existingPair.value.sourceKind != .cloud, existingPair.value.updatedAt > shard.updatedAt {
-                            continue
-                        }
-                        if existingPair.key != shard.deviceId {
-                            cachedShards.removeValue(forKey: existingPair.key)
-                        }
-                    }
-                    cachedShards[shard.deviceId] = shard
-                }
-
-                // Reconcile persisted knownRemoteKeys & remoteETags.
-                // Trust result.knownRemoteKeys as authoritative (preserves isCanonical filtering for legacy ssh-* objects).
-                var nextKnown = Set(result.knownRemoteKeys.map { AgyUsageShard.canonicalHostKey(for: $0) })
-                if !switched {
-                    // Retain previously known peer keys skipped solely because live SSH covered them on this tick.
-                    for prev in previousKnownKeys where freshKeys.contains(prev) {
-                        nextKnown.insert(prev)
-                    }
-                }
-                // Track active non-local SSH shards uploaded by this Mac (or confirmed present) so walking off LAN
-                // fetches their cloud shard immediately without waiting 6h (0 extra GETs while online via SSH).
-                for key in uploadedKeys where key != localCanonKey {
-                    nextKnown.insert(key)
-                }
-                if let present = result.presentSkippedKeys {
-                    for key in present where key != localCanonKey && targetHostByKey[key] != nil {
-                        nextKnown.insert(key)
-                    }
-                }
-                nextKnown.remove(localCanonKey)
-                if let retired = retiredLocalKey { nextKnown.remove(retired) }
-                nextKnown.subtract(disabledKeys)
-                nextKnown.subtract(emptySSHKeys)
-                nextKnown.subtract(emptyDownloadedKeys)
-                nextKnown.subtract(result.missingKeys)
-                nextKnown.remove("")
-                syncState.knownRemoteKeys = nextKnown.sorted()
-
-                var nextETags: [String: String] = [:]
-                for key in syncState.knownRemoteKeys {
-                    if let fresh = result.remoteETags[key], !fresh.isEmpty {
-                        nextETags[key] = fresh
-                    } else if !switched,
-                              !uploadedKeys.contains(key),
-                              let prev = previousETags[key], !prev.isEmpty,
-                              result.unchangedKeys.contains(key) || freshKeys.contains(key) {
-                        nextETags[key] = prev
-                    }
-                }
-                syncState.remoteETags = nextETags
-
-                // Prune stale upload metadata outside currently managed devices.
-                var managedUploadKeys = Set(targetHostByKey.keys)
-                managedUploadKeys.insert(localCanonKey)
-                for shard in activeShardsForUpload {
-                    managedUploadKeys.insert(AgyUsageShard.canonicalHostKey(for: shard.deviceId))
-                }
-                syncState.lastUploadedHashes = syncState.lastUploadedHashes.filter { managedUploadKeys.contains($0.key) }
-                syncState.lastUploadedAt = syncState.lastUploadedAt.filter { managedUploadKeys.contains($0.key) }
-                persistSyncState()
-
-                // Count all live terminals (local + active/offline SSH with history + all live/304 `.cloud` shards).
-                let mergedCloudCount = cachedShards.values.filter { $0.sourceKind == .cloud && $0.hasAnyUsage }.count
-                let totalTerminals = cachedShards.values.filter { $0.sourceKind == .local || $0.hasAnyUsage }.count
-                snapshot.status.needsCloudSignIn = false
-                snapshot.status.cloudSyncBucket = result.bucket
-                snapshot.status.cloudSyncRelay = result.relay
-                snapshot.status.cloudSyncStatus = "Synced via \(result.relay) (\(totalTerminals) terminal\(totalTerminals == 1 ? "" : "s")\(mergedCloudCount > 0 ? ", \(mergedCloudCount) cloud" : ""))"
-                snapshot.status.cloudSyncError = nil
-
-            case .unavailable(let reason):
-                preferredRelayHost = nil
-                resolvedOAuthTarget = nil
-                snapshot.status.needsCloudSignIn = true
-                snapshot.status.cloudSyncBucket = ""
-                snapshot.status.cloudSyncRelay = ""
-                snapshot.status.cloudSyncStatus = reason
-                snapshot.status.cloudSyncError = nil
+            var retiredCleanupReached: Bool? = nil
+            if case .synced = execution.outcome,
+               case .delete(let retiredKey, let target) = followUp.retiredKeyCleanup {
+                let cleanupRes = await gcsSync.cleanup(
+                    canonicalKeys: [retiredKey],
+                    relayHosts: relayHosts,
+                    preferredTarget: target?.tuple
+                )
+                if isCancelledOrSuperseded(generation) { return }
+                retiredCleanupReached = cleanupRes.remoteReached
             }
+
+            let transition = AgySyncMachine.applyCloudSyncResult(
+                plan: plan,
+                execution: execution,
+                activeShardsForUpload: activeShardsForUpload,
+                targetHostByKey: targetHostByKey,
+                retiredCleanupReached: retiredCleanupReached,
+                completedAt: clock()
+            )
+            applyTransition(transition)
         } catch is CancellationError {
             return
         } catch {
             if isCancelledOrSuperseded(generation) { return }
-            preferredRelayHost = nil
-            snapshot.status.needsCloudSignIn = false
-            snapshot.status.cloudSyncStatus = "Sync failed"
-            snapshot.status.cloudSyncError = error.localizedDescription
+            applyTransition(
+                AgySyncMachine.applyCloudSyncError(
+                    state: coreState,
+                    errorMessage: error.localizedDescription
+                )
+            )
+        }
+    }
+
+    private func applyTransition(_ transition: AgyCloudSyncTransition) {
+        coreState = transition.state
+        transition.status.apply(to: &snapshot.status)
+        if transition.shouldRemoveSyncStateFile {
+            try? FileManager.default.removeItem(at: syncStateFile)
+        } else if transition.shouldPersistSyncState {
+            persistSyncState()
         }
     }
 
@@ -895,15 +571,15 @@ public actor AgyUsageTracker {
     private func loadCachedShards() {
         guard let data = try? Data(contentsOf: shardsFile),
               let shards = try? JSONCoding.decode([AgyUsageShard].self, from: data) else { return }
-        for s in shards where s.sourceKind == .local || s.hasAnyUsage {
-            cachedShards[s.deviceId] = s
+        for shard in shards where shard.sourceKind == .local || shard.hasAnyUsage {
+            coreState.cachedShards[shard.deviceId] = shard
         }
-        snapshot.shards = orderedShards()
+        snapshot.shards = AgySyncMachine.orderedShards(from: coreState.cachedShards)
     }
 
     private func persistCachedShards() {
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        if let data = try? JSONCoding.encode(orderedShards()) {
+        if let data = try? JSONCoding.encode(AgySyncMachine.orderedShards(from: coreState.cachedShards)) {
             try? data.write(to: shardsFile, options: .atomic)
         }
     }
@@ -911,59 +587,25 @@ public actor AgyUsageTracker {
     private func loadSyncState() {
         guard let data = try? Data(contentsOf: syncStateFile),
               let decoded = try? JSONCoding.decode(AgySyncState.self, from: data) else {
-            syncState = AgySyncState()
+            coreState.syncState = AgySyncState()
+            coreState.resolvedTarget = nil
             return
         }
-        syncState = decoded
-        if !decoded.lastUploadedProject.isEmpty && !decoded.lastUploadedBucket.isEmpty {
-            resolvedOAuthTarget = (decoded.lastUploadedProject, decoded.lastUploadedBucket)
-        }
+        coreState = AgySyncMachine.restoreLoadedSyncState(
+            decoded,
+            existingCachedShards: coreState.cachedShards
+        )
     }
 
     private func persistSyncState() {
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        if let data = try? JSONCoding.encode(syncState) {
+        if let data = try? JSONCoding.encode(coreState.syncState) {
             try? data.write(to: syncStateFile, options: .atomic)
         }
     }
 
-    private func clearSyncState() {
-        syncState = AgySyncState()
-        preferredRelayHost = nil
-        resolvedOAuthTarget = nil
-        try? FileManager.default.removeItem(at: syncStateFile)
-    }
-
-    private func orderedShards() -> [AgyUsageShard] {
-        cachedShards.values.sorted { a, b in
-            if (a.sourceKind == .local) != (b.sourceKind == .local) { return a.sourceKind == .local }
-            return a.deviceName.localizedCaseInsensitiveCompare(b.deviceName) == .orderedAscending
-        }
-    }
-
-    private static func isIntervalElapsed(since previous: Date?, now: Date, interval: TimeInterval) -> Bool {
-        guard let previous else { return true }
-        let elapsed = now.timeIntervalSince(previous)
-        return elapsed < 0 || elapsed >= interval
-    }
-
-    /// Computes a deterministic digest over `deviceName`, `deviceIcon`, and `days` (intentionally excluding
-    /// the rolling 48h `hours` window, which is strictly a subset of `days` and otherwise causes phantom hourly writes).
     static func shardDigest(_ shard: AgyUsageShard) -> String {
-        var acc = "N:\(shard.deviceName.utf8.count):\(shard.deviceName);I:\(shard.deviceIcon ?? "");d|"
-        for key in shard.days.keys.sorted() {
-            guard let models = shard.days[key] else { continue }
-            let nonEmpty = models.keys.sorted().compactMap { m -> (String, AgyTokenCounts)? in
-                guard let c = models[m], !c.isEmpty else { return nil }
-                return (m, c)
-            }
-            guard !nonEmpty.isEmpty else { continue }
-            acc += key + ":"
-            for (m, c) in nonEmpty {
-                acc += "\(m)=\(c.input),\(c.cacheRead),\(c.output),\(c.calls);"
-            }
-        }
-        return CryptoHelper.shortFingerprint(acc)
+        AgySyncMachine.shardDigest(shard)
     }
 
     private func emit() {

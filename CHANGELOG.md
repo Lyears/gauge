@@ -2,6 +2,15 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.14] - 2026-12-31
+
+### Changed
+- **Pure Swift 6 Sync State Machine (`AgySyncMachine`)**: Extracted a zero-IO, zero-`async`, deterministic `Equatable & Sendable` functional core from `AgyUsageTracker` (`-358` LOC in the actor shell), backed by a 10,000-step seeded property-based verification suite (20 seeds × 500 steps across 22 event kinds) and a 6-phase differential test against the real `AgyUsageTracker` and loopback mock GCS (`AgySyncMachineTests`).
+
+### Fixed
+- **Active-SSH Rename Collision Guard**: Renaming the local device away from a canonical key currently owned by an active SSH host with usage no longer deletes that SSH host's remote shard (`activeUploadCanonKeys`), while stale pre-rename shards for empty SSH hosts are still cleaned up.
+- **Backfill Error Propagation & Dirty State Sanitization**: `mergeBackfillOutcome` now propagates `.unavailable` across all three backfill paths without falsely promoting un-uploaded hashes or suppressing retries for 6h, and `restoreLoadedSyncState` strictly sanitizes persisted `agy-sync-state.json` entries (invalid/empty bucket reset, canonicalized/deduped `knownRemoteKeys`, and `remoteETags.keys ⊆ knownRemoteKeys`).
+
 ## [0.11.13] - 2026-12-31
 
 ### Improved
