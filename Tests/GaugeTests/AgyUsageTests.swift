@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import GaugeCore
 @testable import GaugeUI
@@ -571,20 +572,14 @@ struct AgyUsageTests {
         #expect(resDeleteBucket.message.contains("removed bucket"))
 
         // Case C: Concurrent refresh() launched during slow disableCloudSyncAndCleanup() strictly serializes after cleanup completes
-        final class Timeline: @unchecked Sendable {
-            private let lock = NSLock()
-            var events: [String] = []
-            func add(_ e: String) { lock.withLock { events.append(e) } }
-            func snapshot() -> [String] { lock.withLock { events } }
-        }
-        let timeline = Timeline()
+        let timeline = LockedArray<String>()
         let slowGCS = AgyGCSSync(
             deps: deps,
             localGcloud: { throw ProviderError.notConfigured("no local gcloud") },
             sshRelay: { _, _ in
-                timeline.add("cleanup-start")
+                timeline.append("cleanup-start")
                 try? await Task.sleep(for: .milliseconds(160))
-                timeline.add("cleanup-end")
+                timeline.append("cleanup-end")
                 return Data(#"{"ok":true,"bucket":"demo-cloud-gauge-usage","deletedObjects":1,"deletedBucket":false}"#.utf8)
             }
         )
@@ -596,7 +591,7 @@ struct AgyUsageTests {
             gcsSync: slowGCS,
             sshDiscover: { ["dev-linux"] },
             sshCollect: { host in
-                timeline.add("refresh-ssh")
+                timeline.append("refresh-ssh")
                 return AgyUsageShard(deviceId: "ssh-\(host)", deviceName: host, sourceKind: .ssh, updatedAt: Date(), days: [:])
             }
         )
@@ -606,7 +601,7 @@ struct AgyUsageTests {
         let concurrentRefreshTask = Task { await serialTracker.refresh(includeRemote: true, force: true) }
         _ = await cleanupTask.value
         let afterConcurrent = await concurrentRefreshTask.value
-        let seq = timeline.snapshot()
+        let seq = timeline.all
         #expect(seq == ["cleanup-start", "cleanup-end", "refresh-ssh"])
         #expect(!afterConcurrent.status.isCleaningUpCloud)
         #expect(afterConcurrent.status.cloudSyncStatus == "Off")
@@ -740,8 +735,12 @@ struct AgyUsageTests {
         #expect(mockGCS.isBucketPresent)
         #expect(mockGCS.bucketCreateCount == 1)
         let createReq = try #require(mockGCS.capturedCreateRequest)
-        let createBodyStr = String(decoding: createReq.body, as: UTF8.self)
-        #expect(createBodyStr.contains("enforced") && createBodyStr.contains("uniformBucketLevelAccess"))
+        let createBodyObj = try #require(try JSONSerialization.jsonObject(with: createReq.body) as? [String: Any])
+        let iamConfig = try #require(createBodyObj["iamConfiguration"] as? [String: Any])
+        #expect((iamConfig["publicAccessPrevention"] as? String) == "enforced")
+        #expect(((iamConfig["uniformBucketLevelAccess"] as? [String: Any])?["enabled"] as? Bool) == true)
+        let softDelete = try #require(createBodyObj["softDeletePolicy"] as? [String: Any])
+        #expect((softDelete["retentionDurationSeconds"] as? String) == "0")
         // Uploaded shard normalized to shards/dev-linux.json (no ssh- prefix)
         #expect(mockGCS.object(named: "shards/dev-linux.json") != nil)
         #expect(mockGCS.object(named: "shards/ssh-dev-linux.json") == nil)
@@ -755,6 +754,86 @@ struct AgyUsageTests {
         )
         #expect(pySyncCode2 == 0)
         #expect(mockGCS.bucketCreateCount == 1)
+
+        // Tier-2 Python fast-path (allowSkipListObjects=true): 304 If-None-Match + 404 object pruning with 0 ListObjects
+        mockGCS.setObject("shards/tokyo-vps.json", data: try JSONCoding.encode(tokyoVps))
+        let pyListsBeforeFast = mockGCS.listObjectsCallCount
+        let fastProbeReq = try JSONCoding.encode([
+            "action": JSONValue.string("sync"),
+            "apiBase": JSONValue.string(baseURL.absoluteString),
+            "resourceManagerBase": JSONValue.string(baseURL.absoluteString),
+            "shards": JSONValue.array([]),
+            "skipCanonicalKeys": JSONValue.array([.string("dev-linux")]),
+            "knownRemoteKeys": JSONValue.array([.string("tokyo-vps"), .string("gone-peer")]),
+            "knownETags": JSONValue.object([:]),
+            "forceDiscovery": JSONValue.bool(false),
+            "allowSkipListObjects": JSONValue.bool(true),
+        ])
+        let (pyFastOut1, _, pyFastCode1) = try await AgySSHScanner.runProcess(
+            executable: "/usr/bin/env",
+            arguments: ["PATH=\(fakeBin.path):/usr/bin:/bin", "/usr/bin/python3", "-c", AgyGCSSync.relayPythonScript],
+            stdinData: fastProbeReq,
+            timeout: 10
+        )
+        #expect(pyFastCode1 == 0)
+        #expect(mockGCS.listObjectsCallCount == pyListsBeforeFast)
+        let fastObj1 = try #require(try JSONSerialization.jsonObject(with: pyFastOut1) as? [String: Any])
+        #expect((fastObj1["didDiscover"] as? Bool) == false)
+        #expect((fastObj1["missingKeys"] as? [String]) == ["gone-peer"])
+        let pyTokyoETag = try #require((fastObj1["remoteETags"] as? [String: String])?["tokyo-vps"])
+
+        let fast304Req = try JSONCoding.encode([
+            "action": JSONValue.string("sync"),
+            "apiBase": JSONValue.string(baseURL.absoluteString),
+            "resourceManagerBase": JSONValue.string(baseURL.absoluteString),
+            "shards": JSONValue.array([]),
+            "skipCanonicalKeys": JSONValue.array([.string("dev-linux")]),
+            "knownRemoteKeys": JSONValue.array([.string("tokyo-vps")]),
+            "knownETags": JSONValue.object(["tokyo-vps": .string(pyTokyoETag)]),
+            "forceDiscovery": JSONValue.bool(false),
+            "allowSkipListObjects": JSONValue.bool(true),
+        ])
+        let (pyFastOut2, _, pyFastCode2) = try await AgySSHScanner.runProcess(
+            executable: "/usr/bin/env",
+            arguments: ["PATH=\(fakeBin.path):/usr/bin:/bin", "/usr/bin/python3", "-c", AgyGCSSync.relayPythonScript],
+            stdinData: fast304Req,
+            timeout: 10
+        )
+        #expect(pyFastCode2 == 0)
+        #expect(mockGCS.listObjectsCallCount == pyListsBeforeFast)
+        let fastObj2 = try #require(try JSONSerialization.jsonObject(with: pyFastOut2) as? [String: Any])
+        #expect((fastObj2["unchangedKeys"] as? [String]) == ["tokyo-vps"])
+        #expect(((fastObj2["shards"] as? [Any]) ?? []).isEmpty)
+        mockGCS.removeObject("shards/tokyo-vps.json")
+
+        // Security: verify relayPythonScript's loopback_override rejects userinfo@host & query SSRF bypasses
+        let ssrfProbeScript = """
+        import ast, sys, urllib.parse
+        src = sys.stdin.read()
+        tree = ast.parse(src)
+        ns = {"urllib": urllib}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == "loopback_override":
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "<relay>", "exec"), ns)
+                break
+        fn = ns["loopback_override"]
+        default = "https://storage.googleapis.com"
+        assert fn("http://127.0.0.1:8080", default) == "http://127.0.0.1:8080"
+        assert fn("http://localhost:9000/", default) == "http://localhost:9000"
+        assert fn("http://127.0.0.1:80@evil.example.com", default) == default
+        assert fn("http://localhost:8080?x=1", default) == default
+        assert fn("http://127.0.0.1:8080#frag", default) == default
+        assert fn("https://127.0.0.1:8080", default) == default
+        print("OK")
+        """
+        let (ssrfOut, ssrfErr, ssrfCode) = try await AgySSHScanner.runProcess(
+            executable: "/usr/bin/python3",
+            arguments: ["-c", ssrfProbeScript],
+            stdinData: Data(AgyGCSSync.relayPythonScript.utf8),
+            timeout: 10
+        )
+        #expect(ssrfCode == 0, "stderr: \(String(decoding: ssrfErr, as: UTF8.self))")
+        #expect(String(decoding: ssrfOut, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "OK")
 
         // Cleanup via real Python relay deletes shard + empty bucket
         let cleanupReqJSON = Data(#"{"action":"cleanup","canonicalKeys":["ssh-dev-linux"],"apiBase":""#.utf8)
@@ -789,13 +868,7 @@ struct AgyUsageTests {
         mockGCS.setObject("shards/dev-linux.json", data: try JSONCoding.encode(headlessNas))
         mockGCS.setObject("shards/tokyo-vps.json", data: try JSONCoding.encode(tokyoVps))
 
-        final class SSHMode: @unchecked Sendable {
-            private let lock = NSLock()
-            var offline = true
-            func isOffline() -> Bool { lock.withLock { offline } }
-            func setOffline(_ v: Bool) { lock.withLock { offline = v } }
-        }
-        let sshMode = SSHMode()
+        let sshOffline = LockedValue(true)
         let gcs = AgyGCSSync(
             deps: deps,
             apiBase: baseURL,
@@ -813,7 +886,7 @@ struct AgyUsageTests {
             gcsSync: gcs,
             sshDiscover: { ["dev-linux"] },
             sshCollect: { host in
-                if sshMode.isOffline() { throw ProviderError.network("connection refused") }
+                if sshOffline.get() { throw ProviderError.network("connection refused") }
                 return AgyUsageShard(deviceId: "ssh-\(host)", deviceName: host, sourceKind: .ssh, updatedAt: Date(), days: headlessNas.days)
             }
         )
@@ -833,7 +906,7 @@ struct AgyUsageTests {
         #expect(!nasOff.online && nasOff.tokens == 3100)
 
         // Online SSH never double-counts with cloud shards/dev-linux.json
-        sshMode.setOffline(false)
+        sshOffline.set(false)
         let onlineSnap = await tracker.refresh(includeRemote: true, force: true)
         #expect(onlineSnap.summary(for: .today, now: now).totalTokens == 4180)
 
@@ -872,9 +945,9 @@ struct AgyUsageTests {
         )
         for _ in 0..<3 {
             let outcome = try await gcsAbsent.sync(localShards: [macShard])
-            if case .synced(_, let bucket, _, _, let uploaded) = outcome {
-                #expect(bucket == "demo-cloud-gauge-usage")
-                #expect(uploaded == 1)
+            if case .synced(let res) = outcome {
+                #expect(res.bucket == "demo-cloud-gauge-usage")
+                #expect(res.uploaded == 1)
             } else {
                 Issue.record("expected .synced outcome")
             }
@@ -882,6 +955,10 @@ struct AgyUsageTests {
         #expect(mockAbsent.bucketCreateCount == 1)
         #expect(mockAbsent.createdBucketNames == ["demo-cloud-gauge-usage"])
         #expect(mockAbsent.object(named: "shards/studio-mac.json") != nil)
+        let swiftCreateReq = try #require(mockAbsent.capturedCreateRequest)
+        let swiftCreateObj = try #require(try JSONSerialization.jsonObject(with: swiftCreateReq.body) as? [String: Any])
+        let swiftSoftDelete = try #require(swiftCreateObj["softDeletePolicy"] as? [String: Any])
+        #expect((swiftSoftDelete["retentionDurationSeconds"] as? String) == "0")
 
         // 8b. Pre-existing bucket: sync calls POST /storage/v1/b 0 times
         let mockExisting = MockGCSState(bucketExists: true, initialObjects: [:])
@@ -910,9 +987,9 @@ struct AgyUsageTests {
             oauthProvider: { throw ProviderError.notConfigured("no oauth") }
         )
         let conflictOutcome = try await gcsConflict.sync(localShards: [macShard])
-        if case .synced(_, let bucket, _, _, let uploaded) = conflictOutcome {
-            #expect(bucket == "demo-cloud-gauge-usage")
-            #expect(uploaded == 1)
+        if case .synced(let res) = conflictOutcome {
+            #expect(res.bucket == "demo-cloud-gauge-usage")
+            #expect(res.uploaded == 1)
         } else {
             Issue.record("expected .synced after 409 Conflict reuse")
         }
@@ -961,13 +1038,7 @@ struct AgyUsageTests {
         defer { server.stop() }
         let baseURL = URL(string: "http://127.0.0.1:\(server.port)")!
 
-        final class OAuthToggle: @unchecked Sendable {
-            private let lock = NSLock()
-            var signedIn = false
-            func isSignedIn() -> Bool { lock.withLock { signedIn } }
-            func setSignedIn(_ v: Bool) { lock.withLock { signedIn = v } }
-        }
-        let oauthState = OAuthToggle()
+        let oauthSignedIn = LockedValue(false)
 
         let gcs = AgyGCSSync(
             deps: deps,
@@ -976,7 +1047,7 @@ struct AgyUsageTests {
             localGcloud: { throw ProviderError.notConfigured("no local gcloud") },
             sshRelay: { _, _ in Data(#"{"ok":false,"code":"no_gcloud","error":"missing"}"#.utf8) },
             oauthProvider: {
-                guard oauthState.isSignedIn() else { throw ProviderError.notConfigured("not signed in") }
+                guard oauthSignedIn.get() else { throw ProviderError.notConfigured("not signed in") }
                 return ("test-bearer-token", "Google sign-in")
             }
         )
@@ -998,7 +1069,7 @@ struct AgyUsageTests {
         #expect(unauthSnap.status.cloudSyncError == nil)
 
         // 9b. Sign in with OAuth -> scans 4 active projects (skips 403 & 404), reuses existing bucket with 0 creates
-        oauthState.setSignedIn(true)
+        oauthSignedIn.set(true)
         let firstOAuthSnap = await tracker.refresh(includeRemote: true, force: true)
         #expect(!firstOAuthSnap.status.needsCloudSignIn)
         #expect(firstOAuthSnap.status.cloudSyncRelay == "Google sign-in")
@@ -1123,6 +1194,627 @@ struct AgyUsageTests {
         #expect(summary.terminals.contains(where: { $0.deviceId == "home-mac" }))
         #expect(summary.terminals.contains(where: { $0.name == "manual-offline" && !$0.online }))
     }
+
+    // MARK: - 12. Class-B Direct Read, ETag 304, 404 Pruning & Discovery Cadence
+
+    @Test("Direct Class B reads with If-None-Match 304 keep cached shards, skip ListObjects until discoveryInterval, and prune 404 remote shards")
+    func directReadETag304And404Pruning() async throws {
+        let dir = try makeTempDir(prefix: "agy-classb-304")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = try await makeTestStore(in: dir)
+        defer { Task { await store.close() } }
+        let deps = ProviderDeps(store: store)
+        try await AgySyncConfig(enabled: true, deviceName: "Studio Mac", autoDiscoverSSH: false, cloudSyncEnabled: true).save(to: store)
+
+        let t0 = JSONCoding.parseRFC3339("2026-12-20T08:00:00Z")!
+        let clock = TestClock(t0)
+        let today = AgyUsageSnapshot.dayString(from: t0)
+
+        let brainDir = dir.appendingPathComponent("brain", isDirectory: true)
+        let logDir = brainDir.appendingPathComponent("conv-local/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        try "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":1,\"created_at\":\"2026-12-20T07:55:00Z\",\"input_tokens\":500,\"cache_read_tokens\":0,\"output_tokens\":100}\n"
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
+
+        let peerV1 = makeShard(
+            id: "tokyo-vps",
+            name: "Tokyo VPS",
+            kind: .cloud,
+            updatedAt: t0,
+            days: [today: ["claude-sonnet-4-6": AgyTokenCounts(input: 1000, cacheRead: 2000, output: 100, calls: 2)]]
+        )
+        let legacyPeer = makeShard(
+            id: "ssh-legacy-box",
+            name: "legacy-box",
+            kind: .cloud,
+            updatedAt: t0,
+            days: [today: ["gemini-4-neon": AgyTokenCounts(input: 300, cacheRead: 100, output: 50, calls: 1)]]
+        )
+        let mockGCS = MockGCSState(
+            bucketExists: true,
+            initialObjects: [
+                "shards/tokyo-vps.json": try JSONCoding.encode(peerV1),
+                "shards/ssh-legacy-box.json": try JSONCoding.encode(legacyPeer),
+            ]
+        )
+        let server = try await LoopbackHTTPServer.start { req in mockGCS.handle(req) }
+        defer { server.stop() }
+        let baseURL = URL(string: "http://127.0.0.1:\(server.port)")!
+
+        let gcs = AgyGCSSync(
+            deps: deps,
+            apiBase: baseURL,
+            resourceManagerBase: baseURL,
+            localGcloud: { ("test-bearer-token", "demo-cloud") },
+            oauthProvider: { throw ProviderError.notConfigured("no oauth") }
+        )
+
+        let cacheDir = dir.appendingPathComponent("cache", isDirectory: true)
+        let tracker = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: cacheDir,
+            brainDir: brainDir,
+            gcsSync: gcs,
+            localInterval: 60,
+            remoteInterval: 600,
+            minUploadInterval: 1800,
+            discoveryInterval: 21600,
+            clock: { clock.now() },
+            sshDiscover: { [] }
+        )
+
+        // Tick 1 (first init): runs discovery (ListObjects = 1), uploads local shard (1), downloads tokyo-vps & ssh-legacy-box
+        let snap1 = await tracker.refresh(includeRemote: true, force: false)
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(mockGCS.uploadCallCount == 1)
+        #expect(mockGCS.downloadCallCount == 2)
+        #expect(mockGCS.notModifiedCount == 0)
+        #expect(snap1.shards.contains(where: { $0.deviceId == "tokyo-vps" && $0.sourceKind == .cloud }))
+        #expect(snap1.shards.contains(where: { $0.deviceId == "legacy-box" && $0.sourceKind == .cloud }))
+        #expect(snap1.status.cloudSyncStatus == "Synced via local gcloud (3 terminals, 2 cloud)")
+
+        // Tick 2 & Tick 3 (periodic ticks at +15m and +30m, well inside 6h discoveryInterval):
+        // ListObjects stays 1; direct GET hits 304 Not Modified; legacy ssh-legacy-box stays preserved (0 false 404s!)
+        clock.advance(by: 900)
+        let snap2 = await tracker.refreshIfStale()
+        clock.advance(by: 900)
+        let snap3 = await tracker.refreshIfStale()
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(mockGCS.uploadCallCount == 1)
+        #expect(mockGCS.notModifiedCount == 2)
+        #expect(mockGCS.notFoundObjectCount == 0)
+        #expect(snap2.shards.contains(where: { $0.deviceId == "tokyo-vps" && $0.sourceKind == .cloud }))
+        #expect(snap2.shards.contains(where: { $0.deviceId == "legacy-box" && $0.sourceKind == .cloud }))
+        #expect(snap3.shards.contains(where: { $0.deviceId == "tokyo-vps" && $0.sourceKind == .cloud }))
+        #expect(snap3.shards.contains(where: { $0.deviceId == "legacy-box" && $0.sourceKind == .cloud }))
+        #expect(snap3.status.cloudSyncStatus == "Synced via local gcloud (3 terminals, 2 cloud)")
+
+        // Update remote peer on GCS with an OLDER updatedAt (peer clock rollback) -> GCS is authoritative,
+        // so 200 OK body MUST still replace cached .cloud shard without desyncing ETag behind 304!
+        let peerV2 = makeShard(
+            id: "tokyo-vps",
+            name: "Tokyo VPS",
+            kind: .cloud,
+            updatedAt: t0.addingTimeInterval(-300),
+            days: [today: ["claude-sonnet-4-6": AgyTokenCounts(input: 4000, cacheRead: 2000, output: 500, calls: 5)]]
+        )
+        mockGCS.setObject("shards/tokyo-vps.json", data: try JSONCoding.encode(peerV2))
+        clock.advance(by: 900)
+        let snap4 = await tracker.refreshIfStale()
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(snap4.shards.first(where: { $0.deviceId == "tokyo-vps" })?.days[today]?["claude-sonnet-4-6"]?.input == 4000)
+
+        // Delete remote shard on GCS -> next periodic tick gets 404 on direct GET, prunes shard & persisted keys/ETags
+        mockGCS.removeObject("shards/tokyo-vps.json")
+        clock.advance(by: 900)
+        let snap5 = await tracker.refreshIfStale()
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(mockGCS.notFoundObjectCount == 1)
+        #expect(!snap5.shards.contains(where: { $0.deviceId == "tokyo-vps" }))
+        #expect(snap5.shards.contains(where: { $0.deviceId == "legacy-box" }))
+        #expect(snap5.status.cloudSyncStatus == "Synced via local gcloud (2 terminals, 1 cloud)")
+
+        let stateAfter404 = try JSONCoding.decode(
+            AgySyncState.self,
+            from: Data(contentsOf: cacheDir.appendingPathComponent("agy-sync-state.json"))
+        )
+        #expect(stateAfter404.knownRemoteKeys.isEmpty)
+        #expect(stateAfter404.remoteETags["tokyo-vps"] == nil)
+
+        // Another periodic tick within 6h does 0 ListObjects and 0 GETs (since tokyo-vps was pruned)
+        let downloadsBefore = mockGCS.downloadCallCount
+        clock.advance(by: 900)
+        _ = await tracker.refreshIfStale()
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(mockGCS.downloadCallCount == downloadsBefore)
+
+        // Advance past 6h discoveryInterval -> periodic rediscovery fires ListObjects once more
+        clock.advance(by: 21600)
+        _ = await tracker.refreshIfStale()
+        #expect(mockGCS.listObjectsCallCount == 2)
+    }
+
+    // MARK: - 13. 0-Other-Devices Fast Path & Persisted Restart Continuity
+
+    @Test("0-other-devices bucket avoids repeated ListObjects, and fresh tracker restart restores agy-sync-state.json with 0 redundant lists/writes")
+    func zeroOtherDevicesAndRestartPersistence() async throws {
+        let dir = try makeTempDir(prefix: "agy-restart-state")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = try await makeTestStore(in: dir)
+        defer { Task { await store.close() } }
+        let deps = ProviderDeps(store: store)
+        try await AgySyncConfig(enabled: true, deviceName: "Studio Mac", autoDiscoverSSH: false, cloudSyncEnabled: true).save(to: store)
+
+        let t0 = JSONCoding.parseRFC3339("2026-12-20T10:00:00Z")!
+        let clock = TestClock(t0)
+
+        let brainDir = dir.appendingPathComponent("brain", isDirectory: true)
+        let logDir = brainDir.appendingPathComponent("conv-only/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        try "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":1,\"created_at\":\"2026-12-20T09:50:00Z\",\"input_tokens\":800,\"cache_read_tokens\":200,\"output_tokens\":100}\n"
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
+
+        let mockGCS = MockGCSState(bucketExists: true, initialObjects: [:])
+        let server = try await LoopbackHTTPServer.start { req in mockGCS.handle(req) }
+        defer { server.stop() }
+        let baseURL = URL(string: "http://127.0.0.1:\(server.port)")!
+
+        let gcs = AgyGCSSync(
+            deps: deps,
+            apiBase: baseURL,
+            resourceManagerBase: baseURL,
+            localGcloud: { ("test-bearer-token", "demo-cloud") },
+            oauthProvider: { throw ProviderError.notConfigured("no oauth") }
+        )
+
+        let cacheDir = dir.appendingPathComponent("cache", isDirectory: true)
+        let tracker1 = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: cacheDir,
+            brainDir: brainDir,
+            gcsSync: gcs,
+            localInterval: 60,
+            remoteInterval: 600,
+            minUploadInterval: 1800,
+            discoveryInterval: 21600,
+            clock: { clock.now() },
+            sshDiscover: { [] }
+        )
+
+        // First sync: 1 ListObjects, 1 WriteObject, 0 GETs (only self in bucket)
+        _ = await tracker1.refresh(includeRemote: true, force: false)
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(mockGCS.uploadCallCount == 1)
+        #expect(mockGCS.downloadCallCount == 0)
+
+        // Two more periodic ticks on 0-other-devices bucket: 0 additional ListObjects, 0 writes, 0 GETs
+        clock.advance(by: 700)
+        _ = await tracker1.refreshIfStale()
+        clock.advance(by: 700)
+        _ = await tracker1.refreshIfStale()
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(mockGCS.uploadCallCount == 1)
+        #expect(mockGCS.downloadCallCount == 0)
+
+        let stateURL = cacheDir.appendingPathComponent("agy-sync-state.json")
+        #expect(FileManager.default.fileExists(atPath: stateURL.path))
+        let persisted = try JSONCoding.decode(AgySyncState.self, from: Data(contentsOf: stateURL))
+        #expect(persisted.lastUploadedBucket == "demo-cloud-gauge-usage")
+        #expect(persisted.lastUploadedProject == "demo-cloud")
+        #expect(persisted.lastListedAt != nil)
+        #expect(persisted.knownRemoteKeys.isEmpty)
+        #expect(persisted.lastUploadedHashes["studio-mac"] != nil)
+
+        // Simulate app restart with a brand-new AgyUsageTracker pointing at the same cacheDir.
+        // Calling start() runs initial refresh(force: false) -> 0 redundant ListObjects and 0 redundant WriteObjects!
+        clock.advance(by: 120)
+        let tracker2 = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: cacheDir,
+            brainDir: brainDir,
+            gcsSync: gcs,
+            localInterval: 3600,
+            remoteInterval: 3600,
+            minUploadInterval: 1800,
+            discoveryInterval: 21600,
+            clock: { clock.now() },
+            sshDiscover: { [] }
+        )
+        await tracker2.start()
+        // Wait for startup's initial refresh task to settle
+        for _ in 0..<50 {
+            let snap = await tracker2.currentSnapshot()
+            if snap.status.lastSyncedAt != nil && !snap.status.isRefreshing { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect((await tracker2.currentSnapshot()).status.lastSyncedAt != nil)
+        await tracker2.stop()
+        #expect(mockGCS.listObjectsCallCount == 1)
+        #expect(mockGCS.uploadCallCount == 1)
+        #expect(mockGCS.downloadCallCount == 0)
+
+        // Verify tolerant decoding & validation of partial/invalid/future schema agy-sync-state.json
+        let partialState = try JSONCoding.decode(
+            AgySyncState.self,
+            from: Data(#"{"last_uploaded_bucket":"demo-cloud-gauge-usage","known_remote_keys":["ssh-alpha","alpha"],"remote_etags":{"ssh-alpha":"\"e1\""}}"#.utf8)
+        )
+        #expect(partialState.lastUploadedBucket == "demo-cloud-gauge-usage")
+        #expect(partialState.knownRemoteKeys == ["alpha"])
+        #expect(partialState.remoteETags["alpha"] == "\"e1\"")
+        #expect(partialState.lastUploadedHashes.isEmpty)
+
+        let futureState = try JSONCoding.decode(
+            AgySyncState.self,
+            from: Data(#"{"schema":99,"last_uploaded_bucket":"future-bucket"}"#.utf8)
+        )
+        #expect(futureState.lastUploadedBucket.isEmpty)
+
+        let badSchemaState = try JSONCoding.decode(
+            AgySyncState.self,
+            from: Data(#"{"schema":0,"last_uploaded_bucket":"demo-cloud-gauge-usage"}"#.utf8)
+        )
+        #expect(badSchemaState.lastUploadedBucket.isEmpty)
+
+        let invalidBucketState = try JSONCoding.decode(
+            AgySyncState.self,
+            from: Data(#"{"schema":1,"last_uploaded_bucket":"INVALID..BUCKET"}"#.utf8)
+        )
+        #expect(invalidBucketState.lastUploadedBucket.isEmpty)
+
+        // Corrupt agy-sync-state.json recovers cleanly on restart (triggers discovery + upload without crashing)
+        try Data("{not valid json".utf8).write(to: stateURL)
+        let trackerCorrupt = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: cacheDir,
+            brainDir: brainDir,
+            gcsSync: gcs,
+            localInterval: 60,
+            remoteInterval: 600,
+            minUploadInterval: 1800,
+            discoveryInterval: 21600,
+            clock: { clock.now() },
+            sshDiscover: { [] }
+        )
+        let corruptListsBefore = mockGCS.listObjectsCallCount
+        let corruptUploadsBefore = mockGCS.uploadCallCount
+        let recoveredSnap = await trackerCorrupt.refresh(includeRemote: true, force: false)
+        #expect(recoveredSnap.status.cloudSyncError == nil)
+        #expect(mockGCS.listObjectsCallCount == corruptListsBefore + 1)
+        #expect(mockGCS.uploadCallCount == corruptUploadsBefore + 1)
+
+        // Same-name bucket external wipe: deleting our shard in GCS is detected via presentSkippedKeys on discovery & backfilled!
+        mockGCS.removeObject("shards/studio-mac.json")
+        let uploadsBeforeSelfHeal = mockGCS.uploadCallCount
+        let listsBeforeSelfHeal = mockGCS.listObjectsCallCount
+        _ = await trackerCorrupt.refresh(includeRemote: true, force: true)
+        #expect(mockGCS.uploadCallCount == uploadsBeforeSelfHeal + 1)
+        #expect(mockGCS.listObjectsCallCount == listsBeforeSelfHeal + 1)
+        #expect(mockGCS.object(named: "shards/studio-mac.json") != nil)
+
+        // Bucket switch backfill: switching Tier-1 gcloud project while BOTH buckets exist switches on discovery
+        // and backfills the skipped unchanged shard with upload-only sync (no duplicate 2nd ListObjects!)
+        let projBox = LockedValue("demo-cloud")
+        let switchGCS = AgyGCSSync(
+            deps: deps,
+            apiBase: baseURL,
+            resourceManagerBase: baseURL,
+            localGcloud: { ("test-bearer-token", projBox.get()) },
+            oauthProvider: { throw ProviderError.notConfigured("no oauth") }
+        )
+        let switchTracker = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: cacheDir,
+            brainDir: brainDir,
+            gcsSync: switchGCS,
+            localInterval: 60,
+            remoteInterval: 600,
+            minUploadInterval: 1800,
+            discoveryInterval: 21600,
+            clock: { clock.now() },
+            sshDiscover: { [] }
+        )
+        mockGCS.addExistingBucket("alt-cloud-gauge-usage")
+        projBox.set("alt-cloud")
+        let uploadsBeforeSwitch = mockGCS.uploadCallCount
+        let listsBeforeSwitch = mockGCS.listObjectsCallCount
+        let switchedSnap = await switchTracker.refresh(includeRemote: true, force: true)
+        #expect(switchedSnap.status.cloudSyncBucket == "alt-cloud-gauge-usage")
+        #expect(mockGCS.uploadCallCount == uploadsBeforeSwitch + 1)
+        #expect(mockGCS.listObjectsCallCount == listsBeforeSwitch + 1)
+        let switchedState = try JSONCoding.decode(AgySyncState.self, from: Data(contentsOf: stateURL))
+        #expect(switchedState.lastUploadedBucket == "alt-cloud-gauge-usage")
+        #expect(switchedState.lastUploadedProject == "alt-cloud")
+
+        // disableCloudSyncAndCleanup removes agy-sync-state.json from disk
+        try await AgySyncConfig(enabled: true, deviceName: "Studio Mac", autoDiscoverSSH: false, cloudSyncEnabled: false).save(to: store)
+        _ = await switchTracker.disableCloudSyncAndCleanup()
+        #expect(!FileManager.default.fileExists(atPath: stateURL.path))
+    }
+
+    // MARK: - 14. shardDigest Stability (Hours Roll-Off) & 30m Upload Coalescing vs Manual Flush
+
+    @Test("shardDigest ignores rolling 48h hours roll-off, reacts to days/deviceName/deviceIcon, and coalesces background uploads while manual refresh flushes dirty shards only")
+    func shardDigestStabilityAndUploadCoalescing() async throws {
+        let dir = try makeTempDir(prefix: "agy-coalesce")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 14a. Direct shardDigest invariants
+        let baseDays = ["2026-12-20": ["gemini-4-neon": AgyTokenCounts(input: 1000, cacheRead: 200, output: 100, calls: 2)]]
+        let s1 = AgyUsageShard(
+            deviceId: "studio-mac",
+            deviceName: "Studio Mac",
+            sourceKind: .local,
+            deviceIcon: "macmini",
+            updatedAt: Date(timeIntervalSince1970: 1000),
+            days: baseDays,
+            hours: ["2026-12-20T08": ["gemini-4-neon": AgyTokenCounts(input: 1000, cacheRead: 200, output: 100, calls: 2)]]
+        )
+        let sHoursRolledOff = AgyUsageShard(
+            deviceId: "studio-mac",
+            deviceName: "Studio Mac",
+            sourceKind: .local,
+            deviceIcon: "macmini",
+            updatedAt: Date(timeIntervalSince1970: 999_999),
+            days: baseDays,
+            hours: [:] // 48h window aged out completely
+        )
+        let sRenamed = AgyUsageShard(deviceId: "studio-mac", deviceName: "Studio Mac Renamed", sourceKind: .local, deviceIcon: "macmini", days: baseDays)
+        let sIconChanged = AgyUsageShard(deviceId: "studio-mac", deviceName: "Studio Mac", sourceKind: .local, deviceIcon: "macstudio", days: baseDays)
+        let sDaysChanged = AgyUsageShard(
+            deviceId: "studio-mac",
+            deviceName: "Studio Mac",
+            sourceKind: .local,
+            deviceIcon: "macmini",
+            days: ["2026-12-20": ["gemini-4-neon": AgyTokenCounts(input: 1500, cacheRead: 200, output: 100, calls: 3)]]
+        )
+
+        #expect(AgyUsageTracker.shardDigest(s1) == AgyUsageTracker.shardDigest(sHoursRolledOff))
+        #expect(AgyUsageTracker.shardDigest(s1) != AgyUsageTracker.shardDigest(sRenamed))
+        #expect(AgyUsageTracker.shardDigest(s1) != AgyUsageTracker.shardDigest(sIconChanged))
+        #expect(AgyUsageTracker.shardDigest(s1) != AgyUsageTracker.shardDigest(sDaysChanged))
+
+        // 14b. End-to-end 30m upload coalescing + manual refresh semantics + 48h hours age-out
+        let store = try await makeTestStore(in: dir)
+        defer { Task { await store.close() } }
+        let deps = ProviderDeps(store: store)
+        try await AgySyncConfig(enabled: true, deviceName: "Studio Mac", autoDiscoverSSH: false, cloudSyncEnabled: true).save(to: store)
+
+        let t0 = JSONCoding.parseRFC3339("2026-12-20T08:00:00Z")!
+        let clock = TestClock(t0)
+
+        let brainDir = dir.appendingPathComponent("brain", isDirectory: true)
+        let logDir = brainDir.appendingPathComponent("conv-work/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let transcriptURL = logDir.appendingPathComponent("transcript.jsonl")
+
+        var transcript = "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":1,\"created_at\":\"2026-12-20T07:55:00Z\",\"input_tokens\":500,\"cache_read_tokens\":0,\"output_tokens\":100}\n"
+        try transcript.write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let mockGCS = MockGCSState(bucketExists: true, initialObjects: [:])
+        let server = try await LoopbackHTTPServer.start { req in mockGCS.handle(req) }
+        defer { server.stop() }
+        let baseURL = URL(string: "http://127.0.0.1:\(server.port)")!
+
+        let gcs = AgyGCSSync(
+            deps: deps,
+            apiBase: baseURL,
+            resourceManagerBase: baseURL,
+            localGcloud: { ("test-bearer-token", "demo-cloud") },
+            oauthProvider: { throw ProviderError.notConfigured("no oauth") }
+        )
+
+        let tracker = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: dir.appendingPathComponent("cache", isDirectory: true),
+            brainDir: brainDir,
+            gcsSync: gcs,
+            localInterval: 60,
+            remoteInterval: 600,
+            minUploadInterval: 1800,
+            discoveryInterval: 21600,
+            clock: { clock.now() },
+            sshDiscover: { [] }
+        )
+
+        // Initial upload at t0 -> uploadCallCount = 1
+        _ = await tracker.refresh(includeRemote: true, force: false)
+        #expect(mockGCS.uploadCallCount == 1)
+
+        // Active coding at t0 + 10m and t0 + 20m -> background ticks coalesce writes (uploadCallCount stays 1!)
+        clock.advance(by: 600)
+        transcript += "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":2,\"created_at\":\"2026-12-20T08:09:00Z\",\"input_tokens\":600,\"cache_read_tokens\":0,\"output_tokens\":120}\n"
+        try transcript.write(to: transcriptURL, atomically: true, encoding: .utf8)
+        _ = await tracker.refreshIfStale()
+        #expect(mockGCS.uploadCallCount == 1)
+
+        clock.advance(by: 600)
+        transcript += "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":3,\"created_at\":\"2026-12-20T08:19:00Z\",\"input_tokens\":700,\"cache_read_tokens\":0,\"output_tokens\":140}\n"
+        try transcript.write(to: transcriptURL, atomically: true, encoding: .utf8)
+        _ = await tracker.refreshIfStale()
+        #expect(mockGCS.uploadCallCount == 1)
+
+        // Advance to t0 + 31m (>= 1800s) -> background tick flushes coalesced dirty shard (uploadCallCount = 2)
+        clock.advance(by: 660)
+        _ = await tracker.refreshIfStale()
+        #expect(mockGCS.uploadCallCount == 2)
+
+        // Manual refresh(force: true) when clean -> 0 uploads (never re-uploads matching digest!), forces ListObjects
+        let listsBeforeManual = mockGCS.listObjectsCallCount
+        _ = await tracker.refresh(includeRemote: true, force: true)
+        #expect(mockGCS.uploadCallCount == 2)
+        #expect(mockGCS.listObjectsCallCount == listsBeforeManual + 1)
+
+        // Dirty again only 5m after last upload (inside 30m window) -> manual refresh(force: true) flushes immediately!
+        clock.advance(by: 300)
+        transcript += "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":4,\"created_at\":\"2026-12-20T08:35:00Z\",\"input_tokens\":900,\"cache_read_tokens\":0,\"output_tokens\":200}\n"
+        try transcript.write(to: transcriptURL, atomically: true, encoding: .utf8)
+        _ = await tracker.refresh(includeRemote: true, force: true)
+        #expect(mockGCS.uploadCallCount == 3)
+
+        // Advance 49 hours so rolling 48h `hours` window completely ages out while `days` is unchanged -> 0 writes!
+        clock.advance(by: 49 * 3600)
+        let afterRollOff = await tracker.refresh(includeRemote: true, force: true)
+        #expect(afterRollOff.shards.first(where: { $0.sourceKind == .local })?.hours.isEmpty == true)
+        #expect(mockGCS.uploadCallCount == 3)
+    }
+
+    // MARK: - 15. Device Rename Cleanup, Cancellation Safety & Post-Disable Upload Race
+
+    @Test("Local deviceName rename cleans up retired shard without self-duplicating, stop() cancellation leaves status clean, and toggling cloud sync off during SSH skips upload")
+    func renameCleanupCancellationAndDisableRace() async throws {
+        let dir = try makeTempDir(prefix: "agy-rename-cancel")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = try await makeTestStore(in: dir)
+        defer { Task { await store.close() } }
+        let deps = ProviderDeps(store: store)
+        try await AgySyncConfig(enabled: true, deviceName: "Studio Mac", autoDiscoverSSH: false, cloudSyncEnabled: true).save(to: store)
+
+        let brainDir = dir.appendingPathComponent("brain", isDirectory: true)
+        let logDir = brainDir.appendingPathComponent("conv-local/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let nowISO = ISO8601DateFormatter().string(from: Date())
+        try "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":1,\"created_at\":\"\(nowISO)\",\"input_tokens\":500,\"cache_read_tokens\":0,\"output_tokens\":100}\n"
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
+
+        let mockGCS = MockGCSState(bucketExists: true, initialObjects: [:])
+        let server = try await LoopbackHTTPServer.start { req in mockGCS.handle(req) }
+        defer { server.stop() }
+        let baseURL = URL(string: "http://127.0.0.1:\(server.port)")!
+
+        let gcs = AgyGCSSync(
+            deps: deps,
+            apiBase: baseURL,
+            resourceManagerBase: baseURL,
+            localGcloud: { ("test-bearer-token", "demo-cloud") },
+            oauthProvider: { throw ProviderError.notConfigured("no oauth") }
+        )
+
+        // 15a. Device rename: uploads shards/work-mac.json, deletes retired shards/studio-mac.json, keeps bucket, 0 self-dup
+        let tracker = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: dir.appendingPathComponent("cache", isDirectory: true),
+            brainDir: brainDir,
+            gcsSync: gcs,
+            sshDiscover: { [] }
+        )
+        _ = await tracker.refresh(includeRemote: true, force: true)
+        #expect(mockGCS.object(named: "shards/studio-mac.json") != nil)
+
+        try await AgySyncConfig(enabled: true, deviceName: "Work Mac", autoDiscoverSSH: false, cloudSyncEnabled: true).save(to: store)
+        let renamedSnap = await tracker.refresh(includeRemote: true, force: true)
+        #expect(mockGCS.isBucketPresent)
+        #expect(mockGCS.object(named: "shards/work-mac.json") != nil)
+        #expect(mockGCS.object(named: "shards/studio-mac.json") == nil)
+        #expect(renamedSnap.shards.count == 1 && renamedSnap.shards[0].deviceId == "work-mac")
+
+        // 15b. stop() mid-sync cancels cleanly without corrupting cloudSyncError or sshErrors
+        let cancelGCS = AgyGCSSync(
+            deps: deps,
+            localGcloud: {
+                try await Task.sleep(for: .seconds(5))
+                return ("test-bearer-token", "demo-cloud")
+            },
+            oauthProvider: { throw ProviderError.notConfigured("no oauth") }
+        )
+        let cancelTracker = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: dir.appendingPathComponent("cache-cancel", isDirectory: true),
+            brainDir: brainDir,
+            gcsSync: cancelGCS,
+            sshDiscover: { [] }
+        )
+        let inFlight = Task { await cancelTracker.refresh(includeRemote: true, force: true) }
+        try await Task.sleep(for: .milliseconds(40))
+        await cancelTracker.stop()
+        _ = await inFlight.value
+        let afterStop = await cancelTracker.currentSnapshot()
+        #expect(afterStop.status.cloudSyncError == nil)
+        #expect(afterStop.status.cloudSyncStatus != "Sync failed")
+        #expect(afterStop.status.sshErrors.isEmpty)
+        #expect(!afterStop.status.isRefreshing)
+
+        // 15c. Toggling cloudSyncEnabled OFF + calling disableCloudSyncAndCleanup() concurrently during slow SSH scan
+        // skips post-disable GCS upload AND preserves resolvedOAuthTarget so queued cleanup deletes remote shards with 0 /v1/projects scans
+        try await AgySyncConfig(enabled: true, deviceName: "Work Mac", autoDiscoverSSH: true, cloudSyncEnabled: true).save(to: store)
+        let mockRaceGCS = MockGCSState(
+            bucketExists: true,
+            initialObjects: [:],
+            activeProjects: ["demo-cloud"],
+            existingBuckets: ["demo-cloud-gauge-usage"]
+        )
+        let raceSrv = try await LoopbackHTTPServer.start { req in mockRaceGCS.handle(req) }
+        defer { raceSrv.stop() }
+        let raceBase = URL(string: "http://127.0.0.1:\(raceSrv.port)")!
+        let raceGCS = AgyGCSSync(
+            deps: deps,
+            apiBase: raceBase,
+            resourceManagerBase: raceBase,
+            localGcloud: { throw ProviderError.notConfigured("no local gcloud") },
+            oauthProvider: { ("test-bearer-token", "Google sign-in") }
+        )
+        let slowSSH = LockedValue(false)
+        let sshEntered = LockedValue(false)
+        let raceTracker = AgyUsageTracker(
+            store: store,
+            deps: deps,
+            cacheDir: dir.appendingPathComponent("cache-race", isDirectory: true),
+            brainDir: brainDir,
+            gcsSync: raceGCS,
+            sshDiscover: { ["slow-box"] },
+            sshCollect: { host in
+                if slowSSH.get() {
+                    sshEntered.set(true)
+                    try await Task.sleep(for: .milliseconds(120))
+                }
+                return AgyUsageShard(deviceId: "ssh-\(host)", deviceName: host, sourceKind: .ssh, updatedAt: Date(), days: [:])
+            }
+        )
+        // First sync establishes resolvedOAuthTarget ("demo-cloud", "demo-cloud-gauge-usage") and uploads shards/work-mac.json
+        _ = await raceTracker.refresh(includeRemote: true, force: true)
+        #expect(mockRaceGCS.object(named: "shards/work-mac.json") != nil)
+        #expect(mockRaceGCS.projectsListCallCount == 1)
+        let uploadsBeforeDisable = mockRaceGCS.uploadCallCount
+
+        // Trigger slow SSH refresh, then disable cloud sync & queue disableCloudSyncAndCleanup() mid-scan
+        slowSSH.set(true)
+        try "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon\",\"step_index\":2,\"created_at\":\"\(nowISO)\",\"input_tokens\":700,\"cache_read_tokens\":0,\"output_tokens\":140}\n"
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
+        let raceRefresh = Task { await raceTracker.refresh(includeRemote: true, force: true) }
+        for _ in 0..<50 where !sshEntered.get() {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sshEntered.get())
+        try await AgySyncConfig(enabled: true, deviceName: "Work Mac", autoDiscoverSSH: true, cloudSyncEnabled: false).save(to: store)
+        let cleanupCall = Task { await raceTracker.disableCloudSyncAndCleanup() }
+        _ = await raceRefresh.value
+        let cleanupResult = await cleanupCall.value
+        #expect(mockRaceGCS.uploadCallCount == uploadsBeforeDisable)
+        #expect(mockRaceGCS.projectsListCallCount == 1) // preserved resolvedOAuthTarget -> 0 extra /v1/projects scans!
+        #expect(cleanupResult.remoteReached)
+        #expect(cleanupResult.deletedObjects == 1)
+        #expect(cleanupResult.deletedBucket)
+        #expect(!mockRaceGCS.isBucketPresent)
+        #expect((await raceTracker.currentSnapshot()).status.cloudSyncStatus == "Off")
+    }
+}
+
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+    init(_ initial: Date) { self.current = initial }
+    func now() -> Date { lock.withLock { current } }
+    func advance(by seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
 }
 
 // MARK: - Mock GCS & Resource Manager State (backed by shared LoopbackHTTPServer in TestSupport.swift)
@@ -1134,13 +1826,18 @@ private final class MockGCSState: @unchecked Sendable {
     private var forbiddenBuckets: Set<String>
     private var activeProjects: [String]
     private var objects: [String: Data]
-    private var forceStatus: Int?
+    private var objectETags: [String: String]
     private var forceCreateConflict: Bool
     private var createRequest: LoopbackRequest?
     private var createCount = 0
     private var createdNames: [String] = []
     private var projectsCalls = 0
     private var projectsUserProjectHeaderSeen = false
+    private var listCalls = 0
+    private var uploadCalls = 0
+    private var downloadCalls = 0
+    private var notModifiedCalls = 0
+    private var notFoundObjectCalls = 0
 
     init(
         bucketExists: Bool = true,
@@ -1152,10 +1849,31 @@ private final class MockGCSState: @unchecked Sendable {
     ) {
         self.bucketExists = bucketExists
         self.objects = initialObjects
+        var etags: [String: String] = [:]
+        for (k, v) in initialObjects {
+            etags[k] = Self.computeETag(for: v)
+        }
+        self.objectETags = etags
         self.forceCreateConflict = forceCreateConflict
         self.activeProjects = activeProjects
         self.existingBuckets = existingBuckets ?? (bucketExists ? ["demo-cloud-gauge-usage"] : [])
         self.forbiddenBuckets = forbiddenBuckets
+    }
+
+    private static func computeETag(for data: Data) -> String {
+        let digest = SHA256.hash(data: data)
+        return "etag-" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func normalizeETag(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("W/") || s.hasPrefix("w/") {
+            s = String(s.dropFirst(2))
+        }
+        if s.hasPrefix("\""), s.hasSuffix("\""), s.count >= 2 {
+            s = String(s.dropFirst().dropLast())
+        }
+        return s
     }
 
     var isBucketPresent: Bool { lock.withLock { bucketExists && !existingBuckets.isEmpty } }
@@ -1164,16 +1882,36 @@ private final class MockGCSState: @unchecked Sendable {
     var createdBucketNames: [String] { lock.withLock { createdNames } }
     var projectsListCallCount: Int { lock.withLock { projectsCalls } }
     var projectsListHadUserProjectHeader: Bool { lock.withLock { projectsUserProjectHeaderSeen } }
+    var listObjectsCallCount: Int { lock.withLock { listCalls } }
+    var uploadCallCount: Int { lock.withLock { uploadCalls } }
+    var downloadCallCount: Int { lock.withLock { downloadCalls } }
+    var notModifiedCount: Int { lock.withLock { notModifiedCalls } }
+    var notFoundObjectCount: Int { lock.withLock { notFoundObjectCalls } }
     func object(named name: String) -> Data? { lock.withLock { objects[name] } }
-    func setObject(_ name: String, data: Data) { lock.withLock { objects[name] = data } }
-    func removeObject(_ name: String) { lock.withLock { _ = objects.removeValue(forKey: name) } }
+    func setObject(_ name: String, data: Data) {
+        lock.withLock {
+            objects[name] = data
+            objectETags[name] = Self.computeETag(for: data)
+        }
+    }
+    func removeObject(_ name: String) {
+        lock.withLock {
+            _ = objects.removeValue(forKey: name)
+            _ = objectETags.removeValue(forKey: name)
+        }
+    }
     func setBucketPresent(_ v: Bool) {
         lock.withLock {
             bucketExists = v
             if v { existingBuckets.insert("demo-cloud-gauge-usage") } else { existingBuckets.removeAll() }
         }
     }
-    func setForceStatus(_ code: Int?) { lock.withLock { forceStatus = code } }
+    func addExistingBucket(_ name: String) {
+        lock.withLock {
+            bucketExists = true
+            existingBuckets.insert(name)
+        }
+    }
 
     private static func bucketName(from target: String) -> String? {
         guard let marker = target.range(of: "/b/") else { return nil }
@@ -1184,9 +1922,6 @@ private final class MockGCSState: @unchecked Sendable {
     }
 
     func handle(_ req: LoopbackRequest) -> LoopbackResponse {
-        if let code = lock.withLock({ forceStatus }) {
-            return LoopbackResponse(statusLine: "\(code) Error", body: Data("{\"error\":\"forced \(code)\"}".utf8))
-        }
         guard req.headers["authorization"] == "Bearer test-bearer-token" else {
             return LoopbackResponse(statusLine: "401 Unauthorized", body: Data("{\"error\":\"missing auth\"}".utf8))
         }
@@ -1233,17 +1968,34 @@ private final class MockGCSState: @unchecked Sendable {
             return !existingBuckets.isEmpty
         }
         if !bucketPresent {
-            return LoopbackResponse(statusLine: "404 Not Found", body: Data("{\"error\":\"bucket not found\"}".utf8))
+            return LoopbackResponse(
+                statusLine: "404 Not Found",
+                body: Data("{\"error\":{\"code\":404,\"message\":\"The specified bucket does not exist.\"}}".utf8)
+            )
+        }
+
+        // GET /storage/v1/b/<bucket> (bucket metadata probe without /o)
+        if req.method == "GET", req.target.hasPrefix("/storage/v1/b/"), !req.target.contains("/o") {
+            return LoopbackResponse(
+                statusLine: "200 OK",
+                body: Data("{\"name\":\"\(targetBucket ?? "demo-cloud-gauge-usage")\"}".utf8)
+            )
         }
 
         // DELETE /storage/v1/b/<bucket>/o/<encodedName>
         if req.method == "DELETE", let range = req.target.range(of: "/o/") {
             let encoded = String(req.target[range.upperBound...])
             let decoded = encoded.removingPercentEncoding ?? encoded
-            let removed = lock.withLock { objects.removeValue(forKey: decoded) != nil }
+            let removed = lock.withLock { () -> Bool in
+                _ = objectETags.removeValue(forKey: decoded)
+                return objects.removeValue(forKey: decoded) != nil
+            }
             return removed
                 ? LoopbackResponse(statusLine: "204 No Content", body: Data())
-                : LoopbackResponse(statusLine: "404 Not Found", body: Data("{\"error\":\"object not found\"}".utf8))
+                : LoopbackResponse(
+                    statusLine: "404 Not Found",
+                    body: Data("{\"error\":{\"code\":404,\"message\":\"No such object: \(targetBucket ?? "")/\(decoded)\"}}".utf8)
+                )
         }
 
         // DELETE /storage/v1/b/<bucket>
@@ -1263,8 +2015,17 @@ private final class MockGCSState: @unchecked Sendable {
         if req.method == "POST", req.target.hasPrefix("/upload/storage/v1/b/") {
             if let comps = URLComponents(string: "http://127.0.0.1" + req.target),
                let name = comps.queryItems?.first(where: { $0.name == "name" })?.value {
-                lock.withLock { objects[name] = req.body }
-                return LoopbackResponse(statusLine: "200 OK", body: Data("{\"name\":\"\(name)\"}".utf8))
+                let etag = Self.computeETag(for: req.body)
+                lock.withLock {
+                    uploadCalls += 1
+                    objects[name] = req.body
+                    objectETags[name] = etag
+                }
+                return LoopbackResponse(
+                    statusLine: "200 OK",
+                    headers: ["Content-Type": "application/json", "ETag": "\"\(etag)\""],
+                    body: Data("{\"name\":\"\(name)\",\"etag\":\"\(etag)\"}".utf8)
+                )
             }
             return LoopbackResponse(statusLine: "400 Bad Request", body: Data("{\"error\":\"missing name\"}".utf8))
         }
@@ -1273,10 +2034,14 @@ private final class MockGCSState: @unchecked Sendable {
         if req.method == "GET", req.target.contains("/o"), !req.target.contains("alt=media") {
             let comps = URLComponents(string: "http://127.0.0.1" + req.target)
             let prefix = comps?.queryItems?.first(where: { $0.name == "prefix" })?.value
-            let names = lock.withLock {
-                Array(objects.keys).filter { prefix == nil || $0.hasPrefix(prefix!) }.sorted()
+            let entries: [(String, String)] = lock.withLock {
+                listCalls += 1
+                return objects.keys
+                    .filter { prefix == nil || $0.hasPrefix(prefix!) }
+                    .sorted()
+                    .map { ($0, objectETags[$0] ?? "") }
             }
-            let items = names.map { "{\"name\":\"\($0)\"}" }.joined(separator: ",")
+            let items = entries.map { "{\"name\":\"\($0.0)\",\"etag\":\"\($0.1)\"}" }.joined(separator: ",")
             return LoopbackResponse(statusLine: "200 OK", body: Data("{\"items\":[\(items)]}".utf8))
         }
 
@@ -1286,11 +2051,39 @@ private final class MockGCSState: @unchecked Sendable {
                let qIdx = req.target.firstIndex(of: "?") {
                 let encoded = String(req.target[range.upperBound..<qIdx])
                 let decoded = encoded.removingPercentEncoding ?? encoded
-                if let data = lock.withLock({ objects[decoded] }) {
-                    return LoopbackResponse(statusLine: "200 OK", body: data)
+                let fetched: (Data, String)? = lock.withLock {
+                    downloadCalls += 1
+                    guard let data = objects[decoded] else { return nil }
+                    return (data, objectETags[decoded] ?? Self.computeETag(for: data))
                 }
+                if let (data, etag) = fetched {
+                    if let inm = req.headers["if-none-match"] {
+                        let norm = Self.normalizeETag(inm)
+                        if norm == "*" || norm == etag {
+                            lock.withLock { notModifiedCalls += 1 }
+                            return LoopbackResponse(
+                                statusLine: "304 Not Modified",
+                                headers: ["ETag": "\"\(etag)\""],
+                                body: Data()
+                            )
+                        }
+                    }
+                    return LoopbackResponse(
+                        statusLine: "200 OK",
+                        headers: ["Content-Type": "application/json", "ETag": "\"\(etag)\""],
+                        body: data
+                    )
+                }
+                lock.withLock { notFoundObjectCalls += 1 }
+                return LoopbackResponse(
+                    statusLine: "404 Not Found",
+                    body: Data("{\"error\":{\"code\":404,\"message\":\"No such object: \(targetBucket ?? "")/\(decoded)\"}}".utf8)
+                )
             }
-            return LoopbackResponse(statusLine: "404 Not Found", body: Data("{\"error\":\"not found\"}".utf8))
+            return LoopbackResponse(
+                statusLine: "404 Not Found",
+                body: Data("{\"error\":{\"code\":404,\"message\":\"No such object\"}}".utf8)
+            )
         }
 
         return LoopbackResponse(statusLine: "404 Not Found", body: Data("{\"error\":\"unhandled \(req.method) \(req.target)\"}".utf8))

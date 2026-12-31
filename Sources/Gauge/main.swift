@@ -33,7 +33,6 @@ final class GaugeAppDelegate: NSObject, NSApplicationDelegate {
             let state = AppState(store: store, deps: deps, engine: engine, oauth: OAuthBroker(store: store, deps: deps, engine: engine), updater: updater, agyUsage: agyUsage)
             let nav = PopoverRouter()
             let controller = PopoverPanelController(appState: state, router: nav) { NSApp.terminate(nil) }
-            state.onIconChange = { [weak controller] in controller?.updateIcon($0) }
             state.onOpenURL = { NSWorkspace.shared.open($0) }
             self.appState = state
             self.router = nav
@@ -57,7 +56,6 @@ final class GaugeAppDelegate: NSObject, NSApplicationDelegate {
                     nav.restoreHandoff(handoff)
                 }
                 await state.start()
-                controller.updateIcon(state.iconChoice)
                 if freshInstall || reopenAfterUpdate {
                     try? await Task.sleep(for: .milliseconds(350))
                     controller.showPopover()

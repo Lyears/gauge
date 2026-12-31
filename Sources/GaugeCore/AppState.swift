@@ -15,7 +15,6 @@ public final class AppState: ObservableObject {
     @Published public private(set) var proxyTestReport: ProxyTestReport?
     @Published public private(set) var oauthState: OAuthFlowState = .idle
     @Published public private(set) var isTestingProxy = false
-    @Published public private(set) var isRefreshingAll = false
     @Published public private(set) var isTogglingAgyCloudSync = false
     @Published public private(set) var theme: AppTheme
     @Published public private(set) var iconChoice: AppIconChoice = .gauge
@@ -25,7 +24,6 @@ public final class AppState: ObservableObject {
     @Published public private(set) var errorMessage: String?
     @Published public var isPopoverVisible = false
 
-    public var onIconChange: ((AppIconChoice) -> Void)?
     public var onOpenURL: ((URL) -> Void)?
 
     public let store: any QuotaStore
@@ -44,6 +42,7 @@ public final class AppState: ObservableObject {
     private var layoutSaveTask: Task<Void, Never>?
     private var pendingDisplayLayout: StoredLayout?
     private var layoutRevision: UInt64 = 0
+    private var isRefreshingAll = false
     private var started = false
 
     public init(
@@ -249,10 +248,6 @@ public final class AppState: ObservableObject {
     private func afterSettingsChange(changedKeys: [String]) async {
         await engine.resetCooldown()
         if changedKeys.contains(ProxyResolver.proxySettingKey) { await deps.proxy.invalidate() }
-        if changedKeys.contains(AppIconChoice.settingKey) {
-            iconChoice = AppIconChoice.normalized((try? await store.get(AppIconChoice.settingKey)) ?? nil)
-            onIconChange?(iconChoice)
-        }
         await reloadDerivedState()
         await engine.emitOverview()
         let (targets, all) = SettingsCatalog.providersToRefresh(changedKeys: changedKeys)
@@ -303,12 +298,6 @@ public final class AppState: ObservableObject {
                 if self.layoutRevision == myRev { self.pendingDisplayLayout = nil }
             }
         }
-    }
-
-    public func updateDisplayLayout(_ layout: StoredLayout) async throws {
-        var caught: Error?
-        await scheduleDisplayLayoutUpdate(layout) { caught = $0 }.value
-        if let caught { throw caught }
     }
 
     // MARK: - Account & OAuth Management
@@ -469,7 +458,6 @@ public final class AppState: ObservableObject {
         let icon = AppIconChoice.normalized(snapshot[AppIconChoice.settingKey])
         if icon != iconChoice {
             iconChoice = icon
-            onIconChange?(icon)
         }
         menuBarStyle = MenuBarStyle.normalized(snapshot[MenuBarStyle.settingKey])
         usageNotificationsEnabled = (snapshot[QuotaAlertTracker.settingKey]?.lowercased() ?? "on") != "off"

@@ -2,6 +2,13 @@
 
 All notable changes to **Gauge** (Native Swift 6 fork) are documented in this file.
 
+## [0.11.13] - 2026-12-31
+
+### Improved
+- **80%–95% Fewer GCS Class A Operations**: Replaced per-tick `ListObjects` with direct Class B named reads (`If-None-Match` / `304 Not Modified`) plus low-frequency discovery (`6h`, initial sync, or manual Refresh), persisted sync state in `agy-sync-state.json`, coalesced background uploads (`30m` minimum interval while manual Refresh flushes dirty shards immediately), and excluded the rolling 48h `hours` window from `shardDigest` to eliminate idle hourly overwrites across all 3 sync tiers (local `gcloud`, LAN SSH Python relay, and Google OAuth/ADC).
+- **Zero Soft-Delete Accumulation**: New buckets created by Gauge (both Swift and Python SSH relay) now explicitly disable GCS soft-delete (`softDeletePolicy.retentionDurationSeconds = "0"`).
+- **Codebase Slimming & Hardening**: Deduplicated `AgyGCSSync` / `AgyUsageTracker` flows, pruned dead legacy icon/UI/test code across 20 files, fixed `scripts/make_icons.py` iconset rasterization, hardened loopback relay URL and GCP project ID validation, and closed cancellation, cloud-disable, device-rename, and clock-skew edge cases.
+
 ## [0.11.12] - 2026-12-31
 
 ### Fixed

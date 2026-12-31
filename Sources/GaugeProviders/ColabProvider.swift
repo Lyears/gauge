@@ -18,12 +18,12 @@ public struct ColabProvider: QuotaProvider, Sendable {
         let auth = try await deps.googleAuth(scopes: ColabConstants.scopes, source: .colab)
         let endpoint = try await resolveEndpoint(deps: deps)
 
-        var req = URLRequest(url: endpoint)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 15
-        req.setValue("Bearer \(auth.token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("colab-cli", forHTTPHeaderField: "X-Colab-Client-Agent")
+        let req = URLRequest.make(
+            url: endpoint,
+            timeout: 15,
+            headers: ["Accept": "application/json", "X-Colab-Client-Agent": "colab-cli"],
+            auth: auth
+        )
 
         let (data, http) = try await HTTPClientHelper.doData(session: await deps.session(), request: req)
         switch http.statusCode {

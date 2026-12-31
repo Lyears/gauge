@@ -205,7 +205,7 @@ private extension View {
 struct SecretEditorBlock: View {
     let configured: Bool
     let maskedValue, emptyLabel, setLabel, placeholder: String
-    var secure = true, multiline = false, showCancel = true
+    var secure = true, multiline = false
     let isEditing: Bool
     @Binding var draft: String
     let onEdit: (Bool) -> Void
@@ -221,7 +221,7 @@ struct SecretEditorBlock: View {
                 else { TextField(placeholder, text: $draft).font(GaugeFont.sans(12)).bentoInput(p).focused($focused).onSubmit(onSave) }
                 HStack(spacing: 6) {
                     Spacer()
-                    if showCancel { p.btn("Cancel") { onEdit(false) } }
+                    p.btn("Cancel") { onEdit(false) }
                     p.btn("Save", .primary, action: onSave)
                 }
             }

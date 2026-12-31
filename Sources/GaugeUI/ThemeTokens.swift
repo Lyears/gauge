@@ -69,7 +69,6 @@ enum GaugeFormat {
     static func tone(for percent: Double) -> QuotaTone { percent <= 5 ? .danger : (percent < 25 ? .warning : .ok) }
     static func isStale(_ s: QuotaSnapshot) -> Bool { s.status == .error || s.status == .expiredAuth }
     static func isGoogleGroup(_ id: String) -> Bool { id == "google" || isGoogleExtraSlot(id) }
-    static func isOAuthSlot(_ id: String) -> Bool { id == "google" || isGoogleExtraSlot(id) }
     static func isGoogleExtraSlot(_ id: String) -> Bool { id.hasPrefix("google-") && Int(id.dropFirst(7)) != nil }
     static func severityRank(_ s: QuotaStatus) -> Int { severityOrder.firstIndex(of: s) ?? severityOrder.count }
     static func themeIcon(_ t: AppTheme) -> String { t == .light ? "sun.max.fill" : (t == .dark ? "moon.fill" : "circle.lefthalf.filled") }
@@ -96,10 +95,10 @@ enum GaugeFormat {
         let s = Int(max(0, now.timeIntervalSince(date)))
         return s < 60 ? "just now" : (s < 3600 ? "\(s / 60)m ago" : (s < 86400 ? "\(s / 3600)h ago" : "\(s / 86400)d ago"))
     }
-    static func countdown(_ target: Date?, now: Date) -> (text: String, soon: Bool, urgent: Bool) {
-        guard let target else { return ("not started", false, false) }
+    static func countdown(_ target: Date?, now: Date) -> (text: String, soon: Bool) {
+        guard let target else { return ("not started", false) }
         let d = target.timeIntervalSince(now)
-        return d <= 0 ? ("due", false, false) : (duration(d), d <= 3600, d <= 900)
+        return d <= 0 ? ("due", false) : (duration(d), d <= 3600)
     }
     static func resetClock(_ target: Date, now: Date, calendar: Calendar = .current) -> String {
         let fmt = DateFormatter()

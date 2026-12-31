@@ -11,7 +11,7 @@ Two marks share one renderer:
            and the crossbar runs to a pivot at the centre, so it is a needle.
 
 Each mark is a list of primitives on a 22pt grid. Every output scales that same
-grid, so the menu bar template, the web mark and the app icon cannot drift.
+grid, so the menu bar template and the app icon cannot drift.
 Coordinates are chosen so straight edges and outer stroke edges land on whole
 pixels at 22px and 44px.
 
@@ -35,10 +35,6 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "icon"
 
 GRID = 22.0
-
-# The menu bar hands a template icon a 22pt box and adds no padding of its
-# own, so the tray glyph is inset a little instead of filling it edge to edge.
-TRAY_SCALE = 0.85
 
 # ---------------------------------------------------------------- primitives
 #
@@ -131,11 +127,6 @@ MARKS = {
         "parts": gauge_parts,
         # Black and white only, plus one signal orange for the reading.
         "colours": {"ink": "#FFFFFF", "reading": "#FF5A1F"},
-        "opacity": {},
-        # The web mark carries its own black card, so the white g reads on
-        # light and dark pages alike, whatever theme the page forces.
-        "web_colours": None,
-        "web_card": "#000000",
         "card": "black",
     },
     "classic": {
@@ -146,8 +137,6 @@ MARKS = {
             "green": "#34A853",
             "blue": "#4285F4",
         },
-        "opacity": {},
-        "web_colours": None,
         "card": "light",
     },
 }
@@ -167,31 +156,29 @@ def _arc_d(cx, cy, r, a0, a1, s) -> str:
     return f"M{x0:.3f} {y0:.3f}A{r * s:.3f} {r * s:.3f} 0 {large} 0 {x1:.3f} {y1:.3f}"
 
 
-def _elements(name: str, s: float, ox: float, oy: float, colour_of, opacity_of) -> str:
+def _elements(name: str, s: float, ox: float, oy: float, colour_of) -> str:
     """SVG elements for a mark scaled by s (px per grid unit), offset by ox, oy."""
     out = []
     for p in MARKS[name]["parts"]():
         kind, key = p[0], p[1]
-        colour, op = colour_of(key), opacity_of(key)
-        extra = f' stroke-opacity="{op}"' if op < 1 else ""
+        colour = colour_of(key)
         if kind == "arc":
             _k, _c, cx, cy, r, a0, a1, w, cap = p
             d = _arc_d(cx, cy, r, a0, a1, s)
-            out.append(f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{w * s:.3f}" stroke-linecap="{cap}"{extra}/>')
+            out.append(f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{w * s:.3f}" stroke-linecap="{cap}"/>')
         elif kind == "arcbar":
             _k, _c, cx, cy, r, a0, w = p
             d = _arc_d(cx, cy, r, a0, 360.0, s) + f"H{cx * s:.3f}"
-            out.append(f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{w * s:.3f}" stroke-linecap="butt" stroke-linejoin="round"{extra}/>')
+            out.append(f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{w * s:.3f}" stroke-linecap="butt" stroke-linejoin="round"/>')
         elif kind == "path":
             _k, _c, d, w, cap = p
             out.append(
                 f'<path transform="scale({s:.5f})" d="{d}" fill="none" stroke="{colour}" stroke-width="{w}" '
-                f'stroke-linecap="{cap}" stroke-linejoin="round"{extra}/>'
+                f'stroke-linecap="{cap}" stroke-linejoin="round"/>'
             )
         elif kind == "dot":
             _k, _c, cx, cy, r = p
-            fill_op = f' fill-opacity="{op}"' if op < 1 else ""
-            out.append(f'<circle cx="{cx * s:.3f}" cy="{cy * s:.3f}" r="{r * s:.3f}" fill="{colour}"{fill_op}/>')
+            out.append(f'<circle cx="{cx * s:.3f}" cy="{cy * s:.3f}" r="{r * s:.3f}" fill="{colour}"/>')
     body = "\n    ".join(out)
     if ox or oy:
         return f'<g transform="translate({ox:.3f} {oy:.3f})">\n    {body}\n  </g>'
@@ -206,7 +193,7 @@ CARD_RADIUS = 185.4
 # Mark size on the card: the 22pt grid scaled so the dial is ~62% of the card.
 MARK_GRID_PX = 600.0
 
-ICONSET_SIZES = [16, 32, 32, 64, 128, 256, 256, 512, 512, 1024]
+ICONSET_SIZES = (16, 32, 128, 256, 512)
 
 
 def app_svg(name: str = "gauge", size: int = 1024) -> str:
@@ -220,7 +207,7 @@ def app_svg(name: str = "gauge", size: int = 1024) -> str:
         top, bottom, rim, rim_op = "#000000", "#000000", "#FFFFFF", 0.12
     else:
         top, bottom, rim, rim_op = "#FFFFFF", "#F1F2F4", "#000000", 0.08
-    marks = _elements(name, s, off, off, lambda c: m["colours"][c], lambda c: m["opacity"].get(c, 1.0))
+    marks = _elements(name, s, off, off, lambda c: m["colours"][c])
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}">
   <defs>
     <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
@@ -240,51 +227,6 @@ def app_svg(name: str = "gauge", size: int = 1024) -> str:
   {marks}
 </svg>
 """
-
-
-def mark_svg(name: str = "gauge", size: int = 32) -> str:
-    """The bare mark: no card, for the header of the web UIs and the favicon."""
-    m = MARKS[name]
-    colours = m["web_colours"] or m["colours"]
-    card = m.get("web_card")
-    if not card:
-        marks = _elements(name, size / GRID, 0, 0, lambda c: colours[c], lambda c: 1.0)
-        return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}">
-  {marks}
-</svg>
-"""
-    # A small app-icon card: the mark at 72% of the card, the card's corner
-    # in the same proportion as the app icon's.
-    inner = size * 0.72
-    off = (size - inner) / 2
-    marks = _elements(name, inner / GRID, off, off, lambda c: colours[c], lambda c: 1.0)
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}">
-  <rect width="{size}" height="{size}" rx="{size * CARD_RADIUS / CARD_SIZE:.2f}" fill="{card}"/>
-  {marks}
-</svg>
-"""
-
-
-def tray_svg(px: int, name: str = "gauge") -> str:
-    """The menu-bar template: black on alpha, macOS recolours it."""
-    # Scaled about the mark's own centre (11,11 in grid units), so it shrinks
-    # in place rather than drifting up and left.
-    s = px * TRAY_SCALE / GRID
-    off = px * (1 - TRAY_SCALE) / 2
-    marks = _elements(name, s, off, off, lambda c: "#000000", lambda c: 1.0)
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{px}" height="{px}" viewBox="0 0 {px} {px}">
-  {marks}
-</svg>
-"""
-
-
-def tray_names(name: str) -> tuple[str, str]:
-    stem = "tray-template" if name == "gauge" else f"tray-{name}-template"
-    return f"{stem}.png", f"{stem}@2x.png"
-
-
-def web_mark_path(name: str) -> Path:
-    return WEB / ("mark.svg" if name == "gauge" else f"mark-{name}.svg")
 
 
 def have(cmd: str) -> bool:
@@ -324,9 +266,9 @@ def build_app_icon() -> Path:
     if iconset.exists():
         shutil.rmtree(iconset)
     iconset.mkdir(parents=True)
-    for size, target in zip(ICONSET_SIZES, ICONSET_SIZES[1:]):
+    for size in ICONSET_SIZES:
         rasterize(svg_path, iconset / f"icon_{size}x{size}.png", size, size)
-        rasterize(svg_path, iconset / f"icon_{size}x{size}@2x.png", target, target)
+        rasterize(svg_path, iconset / f"icon_{size}x{size}@2x.png", size * 2, size * 2)
 
     if not have("iconutil"):
         sys.exit("make_icons: iconutil not found (it ships with macOS).")

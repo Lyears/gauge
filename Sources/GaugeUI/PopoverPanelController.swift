@@ -49,8 +49,6 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         appState.$overview.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatusButton() }.store(in: &cancellables)
     }
 
-    public func updateIcon(_ choice: AppIconChoice) { updateStatusButton(force: true) }
-
     private func updateStatusButton(force: Bool = false) {
         guard let item = statusItem, let btn = item.button else { return }
         let summary = MenuBarSummary.from(overview: appState.overview)
@@ -63,24 +61,14 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
         btn.title = ""
         btn.attributedTitle = NSAttributedString()
         btn.imagePosition = .imageOnly
-        switch appState.menuBarStyle {
-        case .icon:
-            item.length = NSStatusItem.squareLength
+        item.length = NSStatusItem.squareLength
+        switch (appState.menuBarStyle, summary) {
+        case (.bars, let summary?):
+            btn.image = GaugeArtwork.trayBarsTemplateImage(primary: summary.primaryPercent, secondary: summary.secondaryPercent)
+        case (.iconPercent, let summary?):
+            btn.image = GaugeArtwork.trayArcIconTemplateImage(choice: appState.iconChoice, percent: summary.primaryPercent)
+        default:
             btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
-        case .bars:
-            item.length = NSStatusItem.squareLength
-            if let summary {
-                btn.image = GaugeArtwork.trayBarsTemplateImage(primary: summary.primaryPercent, secondary: summary.secondaryPercent)
-            } else {
-                btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
-            }
-        case .iconPercent:
-            item.length = NSStatusItem.squareLength
-            if let summary {
-                btn.image = GaugeArtwork.trayArcIconTemplateImage(choice: appState.iconChoice, percent: summary.primaryPercent)
-            } else {
-                btn.image = GaugeArtwork.trayTemplateImage(choice: appState.iconChoice)
-            }
         }
         if let summary, let pInt {
             btn.toolTip = summary.label.isEmpty ? "Gauge · \(pInt)% left" : "Gauge · \(summary.label) \(pInt)% left"
@@ -149,10 +137,6 @@ public final class PopoverPanelController: NSObject, NSPopoverDelegate {
             guard let self, !self.router.isEditingInput else { return }
             window?.makeFirstResponder(nil)
         }
-    }
-
-    public func hidePopover() {
-        if popover.isShown { popover.performClose(nil) } else { appState.setPopoverVisible(false) }
     }
 
     public func popoverShouldClose(_ popover: NSPopover) -> Bool {

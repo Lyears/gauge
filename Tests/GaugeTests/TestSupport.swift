@@ -441,11 +441,27 @@ private final class ServerBox: @unchecked Sendable {
     }
 }
 
-// MARK: - Atomic Counter
+// MARK: - Thread-Safe Test Boxes
 
 final class AtomicCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var val = 0
     @discardableResult func increment() -> Int { lock.withLock { val += 1; return val } }
     var value: Int { lock.withLock { val } }
+}
+
+final class LockedArray<Element: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Element] = []
+    func append(_ item: Element) { lock.withLock { items.append(item) } }
+    func clear() { lock.withLock { items.removeAll() } }
+    var all: [Element] { lock.withLock { items } }
+}
+
+final class LockedValue<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var val: Value
+    init(_ initial: Value) { self.val = initial }
+    func get() -> Value { lock.withLock { val } }
+    func set(_ newValue: Value) { lock.withLock { val = newValue } }
 }

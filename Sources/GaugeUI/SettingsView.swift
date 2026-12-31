@@ -10,12 +10,9 @@ enum SettingsHelper {
     static func runs(for provs: [String], in app: AppState) -> [ProviderRunState] { provs.compactMap { n in app.overview.runs.first(where: { $0.provider == n }) } }
     static func worstRun(for provs: [String], in app: AppState) -> ProviderRunState? { runs(for: provs, in: app).min { GaugeFormat.severityRank($0.status) < GaugeFormat.severityRank($1.status) } }
     static func isSetUp(_ g: LayoutGroup, in app: AppState) -> Bool {
-        if g.id == "colab" {
-            return app.overview.settings[ColabConstants.refreshKey] == true
-                || !g.items.isEmpty
-                || runs(for: g.providers, in: app).contains { [.ok, .warning, .error, .expiredAuth].contains($0.status) }
-        }
-        return !g.items.isEmpty || runs(for: g.providers, in: app).contains { [.ok, .warning, .error, .expiredAuth].contains($0.status) }
+        (g.id == "colab" && app.overview.settings[ColabConstants.refreshKey] == true)
+            || !g.items.isEmpty
+            || runs(for: g.providers, in: app).contains { [.ok, .warning, .error, .expiredAuth].contains($0.status) }
     }
     static func configuredGroups(in app: AppState) -> [LayoutGroup] { app.overview.layout.filter { section(for: $0.id, in: app) != nil && isSetUp($0, in: app) } }
     static func displayTitle(for g: LayoutGroup, section: SettingSectionState?) -> String { g.title.isEmpty ? (section?.title ?? g.id) : g.title }
@@ -41,7 +38,7 @@ enum SettingsHelper {
     }
     static func sourceCode(for g: LayoutGroup, in app: AppState) -> (text: String, isPlan: Bool) {
         if g.id == "colab" { return ("OAUTH", false) }
-        if GaugeFormat.isOAuthSlot(g.id) {
+        if GaugeFormat.isGoogleGroup(g.id) {
             let tier = !g.detail.isEmpty ? g.detail : (googleAccount(for: g.id, in: app)?.tier ?? "")
             return tier.isEmpty ? (g.id == "google" ? "IDE" : "OAUTH", false) : (tier, true)
         }
@@ -85,7 +82,7 @@ struct GroupBadge: View {
         } else {
             let slotKey = group.avatarSlotKey.isEmpty ? (group.slot > 0 ? String(group.slot) : "") : group.avatarSlotKey
             if GaugeFormat.isGoogleGroup(group.id), group.hasPicture, !slotKey.isEmpty {
-                let tier = GaugeFormat.isOAuthSlot(group.id) ? (!group.detail.isEmpty ? group.detail : (SettingsHelper.googleAccount(for: group.id, in: appState)?.tier ?? "")) : ""
+                let tier = !group.detail.isEmpty ? group.detail : (SettingsHelper.googleAccount(for: group.id, in: appState)?.tier ?? "")
                 GoogleAvatarView(slotKey: slotKey, name: group.accountName, email: group.email, tier: tier, size: large ? 34 : 26, appState: appState)
             } else { p.sourceBadge(group.id, large: large) }
         }
@@ -257,7 +254,7 @@ struct SettingsView: View {
         SettingsHelper.saveLayout(groups: appState.overview.layout.map { ids.contains($0.id) ? (it.next() ?? $0) : $0 }, in: appState, router: router)
     }
     private func buildBentoRows(groups: [LayoutGroup]) -> [[LayoutGroup]] {
-        var wide = groups.map { GaugeFormat.isGoogleGroup($0.id) || !$0.email.isEmpty || (GaugeFormat.isOAuthSlot($0.id) && !(SettingsHelper.googleAccount(for: $0.id, in: appState)?.email.isEmpty ?? true)) }
+        var wide = groups.map { GaugeFormat.isGoogleGroup($0.id) || !$0.email.isEmpty }
         var run = 0
         for i in wide.indices {
             if wide[i] {
@@ -282,12 +279,12 @@ struct SettingsView: View {
 
     private func accountBentoCard(_ g: LayoutGroup) -> some View {
         let sec = SettingsHelper.section(for: g.id, in: appState), provs = SettingsHelper.providers(for: g.id, section: sec, in: appState)
-        let acc = GaugeFormat.isOAuthSlot(g.id) ? SettingsHelper.googleAccount(for: g.id, in: appState) : nil
+        let acc = GaugeFormat.isGoogleGroup(g.id) ? SettingsHelper.googleAccount(for: g.id, in: appState) : nil
         let email = !g.email.isEmpty ? g.email : (acc?.email ?? ""), issue = SettingsHelper.issueInfo(for: provs, in: appState)
         let code = SettingsHelper.sourceCode(for: g, in: appState), metric = SettingsHelper.metricSummary(for: g, providers: provs, in: appState)
         let (subText, subColor): (String, Color) = {
             if let dup = acc?.duplicateOf, dup > 0 { return ("Same as \(dup == 1 ? "the IDE account" : "account \(dup)")", p.muted) }
-            if let issue { return (issue.text, issue.status == .warning ? p.warn : (issue.status == .unconfigured ? p.muted : p.danger)) }
+            if let issue { return (issue.text, issue.status == .unconfigured ? p.muted : p.danger) }
             return (!email.isEmpty ? (metric.isEmpty ? email : "\(email) · \(metric)") : metric, p.muted)
         }()
         return Button { router.navigate(to: .section(id: g.id, tab: .cards)) } label: {
@@ -312,8 +309,8 @@ struct SettingsView: View {
     private func statusBadge(group g: LayoutGroup, providers: [String], issue: (status: QuotaStatus, text: String)?) -> some View {
         if g.hidden { p.pill("Hidden") }
         else if let issue {
-            p.pill(issue.status == .expiredAuth ? "Expired" : (issue.status == .error ? "Error" : (issue.status == .warning ? "Paused" : "Offline")),
-                   (issue.status == .expiredAuth || issue.status == .error) ? .err : (issue.status == .warning ? .warn : .neutral))
+            p.pill(issue.status == .expiredAuth ? "Expired" : (issue.status == .error ? "Error" : "Offline"),
+                   issue.status == .unconfigured ? .neutral : .err)
         } else {
             let st = SettingsHelper.worstRun(for: providers, in: appState)?.status ?? .idle
             if st != .ok {

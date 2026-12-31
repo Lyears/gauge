@@ -334,6 +334,19 @@ public enum AgySSHScanner {
             cb?(result)
         }
 
+        private func completeAfterExit(status: Int32, timeout: TimeInterval) {
+            let (out, err, wasTimeout, wasCancelled) = lock.withLock {
+                (stdoutData, stderrData, timedOut, cancelled)
+            }
+            if wasCancelled {
+                finishOnce(.failure(CancellationError()))
+            } else if wasTimeout {
+                finishOnce(.failure(ProviderError.network("ssh timed out after \(Int(timeout.rounded()))s")))
+            } else {
+                finishOnce(.success((out, err, status)))
+            }
+        }
+
         private static func readLimited(_ handle: FileHandle, maxBytes: Int) -> Data {
             var acc = Data()
             while acc.count < maxBytes {
@@ -415,16 +428,7 @@ public enum AgySSHScanner {
                 let drainGuard = Task.detached(priority: .utility) { [weak self] in
                     try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled, let self else { return }
-                    let (out, err, wasTimeout, wasCancelled) = self.lock.withLock {
-                        (self.stdoutData, self.stderrData, self.timedOut, self.cancelled)
-                    }
-                    if wasCancelled {
-                        self.finishOnce(.failure(CancellationError()))
-                    } else if wasTimeout {
-                        self.finishOnce(.failure(ProviderError.network("ssh timed out after \(Int(timeout.rounded()))s")))
-                    } else {
-                        self.finishOnce(.success((out, err, status)))
-                    }
+                    self.completeAfterExit(status: status, timeout: timeout)
                 }
                 self.lock.withLock {
                     self.timeoutTask?.cancel()
@@ -432,17 +436,7 @@ public enum AgySSHScanner {
                     self.drainGuardTask = drainGuard
                 }
                 ioGroup.notify(queue: DispatchQueue.global(qos: .utility)) { [weak self] in
-                    guard let self else { return }
-                    let (wasTimeout, wasCancelled, out, err) = self.lock.withLock {
-                        (self.timedOut, self.cancelled, self.stdoutData, self.stderrData)
-                    }
-                    if wasCancelled {
-                        self.finishOnce(.failure(CancellationError()))
-                    } else if wasTimeout {
-                        self.finishOnce(.failure(ProviderError.network("ssh timed out after \(Int(timeout.rounded()))s")))
-                    } else {
-                        self.finishOnce(.success((out, err, status)))
-                    }
+                    self?.completeAfterExit(status: status, timeout: timeout)
                 }
             }
 

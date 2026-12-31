@@ -123,7 +123,7 @@ struct EngineLayoutOAuthTests {
 
     // MARK: - LayoutBuilder & StoredLayout.validated()
 
-    @Test("AppState.updateDisplayLayout applies edits optimistically so rapid consecutive layout toggles never clobber each other")
+    @Test("AppState.scheduleDisplayLayoutUpdate applies edits optimistically so rapid consecutive layout toggles never clobber each other")
     @MainActor
     func rapidLayoutEditsDoNotClobber() async throws {
         let dir = try makeTempDir(prefix: "gauge-layout-race")
@@ -337,7 +337,7 @@ struct EngineLayoutOAuthTests {
         let dir = try makeTempDir(prefix: "gauge-oauth")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let capturedVerifier = LockedOptional<String>()
+        let capturedVerifier = LockedValue<String?>(nil)
         let stateWaiter = FlowStateWaiter()
 
         try await withMockHTTP(handler: { req in
@@ -397,8 +397,8 @@ struct EngineLayoutOAuthTests {
         let dir = try makeTempDir(prefix: "gauge-oauth-colab")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let capturedVerifier = LockedOptional<String>()
-        let capturedClientID = LockedOptional<String>()
+        let capturedVerifier = LockedValue<String?>(nil)
+        let capturedClientID = LockedValue<String?>(nil)
         let stateWaiter = FlowStateWaiter()
 
         try await withMockHTTP(handler: { req in
@@ -467,7 +467,7 @@ struct EngineLayoutOAuthTests {
         let dir = try makeTempDir(prefix: "gauge-oauth-iso")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let tokenMode = LockedOptional<String>()
+        let tokenMode = LockedValue<String?>(nil)
         let stateWaiter = FlowStateWaiter()
 
         try await withMockHTTP(handler: { req in
@@ -686,13 +686,6 @@ private final class StubProvider: QuotaProvider, @unchecked Sendable {
         }
         return try await fn(attempt, manual)
     }
-}
-
-private final class LockedOptional<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: T?
-    func set(_ v: T) { lock.withLock { value = v } }
-    func get() -> T? { lock.withLock { value } }
 }
 
 private final class FlowStateWaiter: @unchecked Sendable {

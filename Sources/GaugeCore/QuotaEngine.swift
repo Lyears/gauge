@@ -82,7 +82,7 @@ public actor QuotaEngine {
             }
             let base = await deps.intervalOverride(for: name, default: provider.defaultInterval)
             let delay = Self.backoffDelay(base: base, failures: failures[name, default: 1], error: err)
-            let total = delay + Self.jitter(for: name, interval: delay)
+            let total = delay + Self.jitter(interval: delay)
             if total > 0 {
                 let timer = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(total))
@@ -178,6 +178,12 @@ public actor QuotaEngine {
         if inFlightTokens[name] == token { inFlightTokens.removeValue(forKey: name) }
     }
 
+    private func invalidatedRunResult(name: String, runToken: UInt64) async -> (ProviderRunState, Error?) {
+        releaseInFlight(name, token: runToken)
+        await emitOverview()
+        return (ProviderRunState(provider: name, status: prevStatus[name] ?? .unconfigured), ProviderError.notConfigured("provider invalidated"))
+    }
+
     public func runOnce(name: String, manual: Bool) async -> (ProviderRunState, Error?) {
         guard let provider = providers.first(where: { $0.name == name }) else {
             let err = EngineError.unknownProvider(name)
@@ -197,11 +203,7 @@ public actor QuotaEngine {
         defer { releaseInFlight(name, token: runToken) }
 
         let baseInterval = await deps.intervalOverride(for: name, default: provider.defaultInterval)
-        guard providerEpochs[name, default: 0] == runEpoch else {
-            releaseInFlight(name, token: runToken)
-            await emitOverview()
-            return (ProviderRunState(provider: name, status: prevStatus[name] ?? .unconfigured), ProviderError.notConfigured("provider invalidated"))
-        }
+        guard providerEpochs[name, default: 0] == runEpoch else { return await invalidatedRunResult(name: name, runToken: runToken) }
         var run = ProviderRunState(provider: name, status: .running, lastRun: startedTime, nextRun: startedTime.addingTimeInterval(baseInterval))
         try? await store.putRun(run)
         await emitOverview()
@@ -213,11 +215,7 @@ public actor QuotaEngine {
         catch { collectError = error }
         let elapsed = ContinuousClock.now - clockStart
 
-        guard providerEpochs[name, default: 0] == runEpoch else {
-            releaseInFlight(name, token: runToken)
-            await emitOverview()
-            return (ProviderRunState(provider: name, status: prevStatus[name] ?? .unconfigured), ProviderError.notConfigured("provider invalidated"))
-        }
+        guard providerEpochs[name, default: 0] == runEpoch else { return await invalidatedRunResult(name: name, runToken: runToken) }
 
         let finished = Date()
         run.lastRun = finished
@@ -226,11 +224,7 @@ public actor QuotaEngine {
         let isUnconfigured = (collectError as? ProviderError)?.isNotConfigured == true
         failures[name] = (collectError == nil || isUnconfigured) ? 0 : failures[name, default: 0] + 1
         let postInterval = await deps.intervalOverride(for: name, default: provider.defaultInterval)
-        guard providerEpochs[name, default: 0] == runEpoch else {
-            releaseInFlight(name, token: runToken)
-            await emitOverview()
-            return (ProviderRunState(provider: name, status: prevStatus[name] ?? .unconfigured), ProviderError.notConfigured("provider invalidated"))
-        }
+        guard providerEpochs[name, default: 0] == runEpoch else { return await invalidatedRunResult(name: name, runToken: runToken) }
         let delay = Self.backoffDelay(base: postInterval, failures: failures[name, default: 0], error: collectError)
         run.nextRun = isUnconfigured ? nil : finished.addingTimeInterval(delay)
 
@@ -291,7 +285,7 @@ public actor QuotaEngine {
         return min(base * Double(1 << min(f - 1, 3)), max(base, 2 * 3600))
     }
 
-    public static func jitter(for name: String, interval: TimeInterval) -> TimeInterval {
+    public static func jitter(interval: TimeInterval) -> TimeInterval {
         interval > 0 ? Double.random(in: 0..<(interval / 20)) : 0
     }
 

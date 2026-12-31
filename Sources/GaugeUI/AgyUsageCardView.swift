@@ -409,17 +409,17 @@ struct AgyUsageCardView: View {
         .help(helpText)
     }
 
-    private func modelRow(_ model: AgyModelBreakdown, maxTokens: Int64, dimmed: Bool = false) -> some View {
+    private func modelRow(_ model: AgyModelBreakdown, maxTokens: Int64) -> some View {
         let ratio = model.tokens > 0 ? max(0.03, min(1.0, Double(model.tokens) / Double(maxTokens))) : 0
         let tint = AgyUsageFormat.modelTint(model.model, palette: p)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(model.displayName)
                     .font(GaugeFont.sans(11.5, weight: .medium))
-                    .foregroundColor(dimmed ? p.faint : p.text)
+                    .foregroundColor(p.text)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                metricsPair(tokens: model.tokens, costUSD: model.costUSD, tokenSize: 10.5, costSize: 11, dimmed: dimmed)
+                metricsPair(tokens: model.tokens, costUSD: model.costUSD, tokenSize: 10.5, costSize: 11)
             }
             Canvas { ctx, size in
                 let trackRect = CGRect(x: 0, y: 0, width: size.width, height: size.height)

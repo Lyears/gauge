@@ -22,8 +22,7 @@ public enum AgyPricing {
 
         // Gemini family (standard paid API rates per 1M tokens)
         if m.hasPrefix("gemini-4-carbon") || m.hasPrefix("gemini-carbon")
-            || m.hasPrefix("gemini-4-argon") || m.hasPrefix("gemini-argon")
-            || m.hasPrefix("gemini-pro-orchestrator-carbon") || m.hasPrefix("gemini-pro-orchestrator-argon") {
+            || m.hasPrefix("gemini-4-argon") || m.hasPrefix("gemini-argon") {
             return Rate(input: 4.00, cacheRead: 0.20, output: 20.00)
         }
         if m.hasPrefix("gemini-4-neon") || m.hasPrefix("gemini-neon")
@@ -63,9 +62,6 @@ public enum AgyPricing {
                 || m.hasPrefix("claude-opus-4-8") || m.hasPrefix("claude-opus-4.8")
                 || m.hasPrefix("claude-opus-4-9") || m.hasPrefix("claude-opus-4.9") {
                 return Rate(input: 5.00, cacheRead: 0.50, output: 25.00)
-            }
-            if m == "claude-opus-4" || m.hasPrefix("claude-opus-4-") || m.hasPrefix("claude-opus-4.") {
-                return Rate(input: 15.00, cacheRead: 1.50, output: 75.00)
             }
             return Rate(input: 15.00, cacheRead: 1.50, output: 75.00)
         }

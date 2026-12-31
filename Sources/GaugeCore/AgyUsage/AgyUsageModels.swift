@@ -514,6 +514,115 @@ public struct AgySyncConfig: Equatable, Codable, Sendable {
     }
 }
 
+/// Persisted cloud sync state (`agy-sync-state.json`) used to avoid redundant Class A GCS List/Write ops across restarts.
+public struct AgySyncState: Codable, Equatable, Sendable {
+    public static let currentSchema = 1
+
+    public var schema: Int
+    public var lastUploadedHashes: [String: String]
+    public var lastUploadedAt: [String: Date]
+    public var lastUploadedBucket: String
+    public var lastUploadedProject: String
+    public var lastLocalCanonKey: String
+    public var lastListedAt: Date?
+    public var knownRemoteKeys: [String]
+    public var remoteETags: [String: String]
+
+    enum CodingKeys: String, CodingKey {
+        case schema
+        case lastUploadedHashes = "last_uploaded_hashes"
+        case lastUploadedAt = "last_uploaded_at"
+        case lastUploadedBucket = "last_uploaded_bucket"
+        case lastUploadedProject = "last_uploaded_project"
+        case lastLocalCanonKey = "last_local_canon_key"
+        case lastListedAt = "last_listed_at"
+        case knownRemoteKeys = "known_remote_keys"
+        case remoteETags = "remote_etags"
+    }
+
+    public init(
+        schema: Int = AgySyncState.currentSchema,
+        lastUploadedHashes: [String: String] = [:],
+        lastUploadedAt: [String: Date] = [:],
+        lastUploadedBucket: String = "",
+        lastUploadedProject: String = "",
+        lastLocalCanonKey: String = "",
+        lastListedAt: Date? = nil,
+        knownRemoteKeys: [String] = [],
+        remoteETags: [String: String] = [:]
+    ) {
+        self.schema = schema
+        self.lastUploadedHashes = lastUploadedHashes
+        self.lastUploadedAt = lastUploadedAt
+        self.lastUploadedBucket = lastUploadedBucket
+        self.lastUploadedProject = lastUploadedProject
+        self.lastLocalCanonKey = lastLocalCanonKey
+        self.lastListedAt = lastListedAt
+        self.knownRemoteKeys = knownRemoteKeys
+        self.remoteETags = remoteETags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.schema) {
+            guard let decodedSchema = try? c.decode(Int.self, forKey: .schema),
+                  (1...Self.currentSchema).contains(decodedSchema) else {
+                self = AgySyncState()
+                return
+            }
+        }
+        schema = Self.currentSchema
+        let bucket = ((try? c.decodeIfPresent(String.self, forKey: .lastUploadedBucket)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let project = ((try? c.decodeIfPresent(String.self, forKey: .lastUploadedProject)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if bucket.isEmpty || !AgyGCSSync.isValidBucketName(bucket) {
+            lastUploadedBucket = ""
+            lastUploadedProject = ""
+            lastLocalCanonKey = ""
+            lastUploadedHashes = [:]
+            lastUploadedAt = [:]
+            lastListedAt = nil
+            knownRemoteKeys = []
+            remoteETags = [:]
+        } else {
+            lastUploadedBucket = bucket
+            lastUploadedProject = project
+            let rawLocal = ((try? c.decodeIfPresent(String.self, forKey: .lastLocalCanonKey)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            lastLocalCanonKey = rawLocal.isEmpty ? "" : AgyUsageShard.canonicalHostKey(for: rawLocal)
+            lastUploadedHashes = (try? c.decodeIfPresent([String: String].self, forKey: .lastUploadedHashes)) ?? [:]
+            lastUploadedAt = (try? c.decodeIfPresent([String: Date].self, forKey: .lastUploadedAt)) ?? [:]
+            lastListedAt = try? c.decodeIfPresent(Date.self, forKey: .lastListedAt)
+            let rawKeys = (try? c.decodeIfPresent([String].self, forKey: .knownRemoteKeys)) ?? []
+            knownRemoteKeys = Array(
+                Set(rawKeys.map { AgyUsageShard.canonicalHostKey(for: $0) }.filter { !$0.isEmpty })
+            ).sorted()
+            let rawETags = (try? c.decodeIfPresent([String: String].self, forKey: .remoteETags)) ?? [:]
+            var cleanETags: [String: String] = [:]
+            for (k, v) in rawETags {
+                let canon = AgyUsageShard.canonicalHostKey(for: k)
+                let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !canon.isEmpty, !trimmed.isEmpty {
+                    cleanETags[canon] = trimmed
+                }
+            }
+            remoteETags = cleanETags
+        }
+    }
+
+    public mutating func resetForBucketSwitch(bucket: String = "", project: String = "") {
+        lastUploadedHashes.removeAll()
+        lastUploadedAt.removeAll()
+        lastUploadedBucket = bucket
+        lastUploadedProject = project
+        lastLocalCanonKey = ""
+        lastListedAt = nil
+        knownRemoteKeys.removeAll()
+        remoteETags.removeAll()
+    }
+}
+
 public struct AgySyncStatus: Equatable, Sendable {
     public var lastSyncedAt: Date?
     public var discoveredSSHHosts: [String]

@@ -120,13 +120,7 @@ struct UsagePaceTests {
 
     @Test("QuotaAlertTracker seeds silently, fires once on low/depleted transitions, and alerts on reset recovery")
     func quotaAlertTrackerTransitions() {
-        final class Box: @unchecked Sendable {
-            private let lock = NSLock()
-            private var items: [UsageAlertEvent] = []
-            func append(_ e: UsageAlertEvent) { lock.withLock { items.append(e) } }
-            func all() -> [UsageAlertEvent] { lock.withLock { items } }
-        }
-        let delivered = Box()
+        let delivered = LockedArray<UsageAlertEvent>()
         let tracker = QuotaAlertTracker { delivered.append($0) }
         let t1 = Date(timeIntervalSince1970: 1_765_010_000)
         let t2 = t1.addingTimeInterval(5 * 3600)
@@ -153,7 +147,7 @@ struct UsagePaceTests {
         // Cycle rolls over to t2 with 100% -> fires .reset once and re-arms
         let reset1 = tracker.evaluate(snapshot: makeOverview(rem: 100, resetAt: t2), enabled: true)
         #expect(reset1.map(\.kind) == [.reset])
-        #expect(delivered.all().map(\.kind) == [.low, .depleted, .reset])
+        #expect(delivered.all.map(\.kind) == [.low, .depleted, .reset])
     }
 
     @Test("Dual-track menu bar template icon renders centered 44x44 retina bitmap without clipping")

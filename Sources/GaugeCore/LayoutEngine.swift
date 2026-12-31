@@ -1,7 +1,6 @@
 import Foundation
 
 /// Builds subscription-oriented LayoutGroups from snapshots, accounts, and stored user layout.
-/// Subscription-oriented layout builder for grouping, ordering, and hiding cards.
 public enum LayoutBuilder {
     public static let layoutKey = "display_layout"
 

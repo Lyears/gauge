@@ -55,7 +55,6 @@ public actor AgyLocalScanner {
     }
 
     public let brainDirs: [URL]
-    public var brainDir: URL { brainDirs[0] }
     public let cacheFile: URL
     private var cache: FileCache?
 

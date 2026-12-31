@@ -113,7 +113,7 @@ struct SourceDetailView: View {
                     }
                 }
             }
-        } else if GaugeFormat.isOAuthSlot(groupID) {
+        } else if GaugeFormat.isGoogleGroup(groupID) {
             let acc = SettingsHelper.googleAccount(for: groupID, in: appState)
             if let acc, !acc.email.isEmpty || !acc.name.isEmpty || !acc.tier.isEmpty {
                 let tier = group?.detail.isEmpty == false ? group!.detail : acc.tier
@@ -186,7 +186,7 @@ struct SourceDetailView: View {
         let snap = appState.overview.quotas.first(where: { $0.provider == item.provider && $0.metric == item.metric }), base = LayoutBuilder.metricBase(item.metric)
         let (sub, valText, valUnit): (String, String, String) = {
             guard let q = snap else { return ("", "", "") }
-            if !q.series.isEmpty, let low = q.series.filter({ ($0.unit.isEmpty || $0.unit == "%") && $0.total > 0 }).map({ max(0, min(100, ($0.remaining / $0.total) * 100)) }).min() {
+            if !q.series.isEmpty, let low = q.series.compactMap(\.percentRemaining).min() {
                 return (q.series.map(\.label).joined(separator: " · "), "\(Int(low.rounded()))", "%")
             }
             let ago = GaugeFormat.settingsAgo(q.updatedAt, now: now)
@@ -229,7 +229,7 @@ struct SourceDetailView: View {
     @ViewBuilder
     private var configTab: some View {
         let src = GaugeFormat.isGoogleGroup(groupID) ? (appState.settingsSections.first(where: { $0.id == "google" })?.fields ?? []) : fieldsForCurrentPage()
-        let rawSched = src.filter { $0.spec.kind == .number && $0.spec.key.hasPrefix("refresh_") && !$0.spec.unit.isEmpty }
+        let rawSched = src.filter(isScheduleField)
         let sched = GaugeFormat.isGoogleGroup(groupID) ? rawSched.filter { providers.contains(providerKey($0.spec.key)) } : rawSched
         if groupID == "colab" {
             p.sectionHeader("COLAB SIGN-IN")
@@ -293,18 +293,18 @@ struct SourceDetailView: View {
             p.sectionHeader("CLOUD FALLBACK")
             googleSignInCard
         } else if section?.id == "gcp" {
-            let conn = fieldsForCurrentPage().filter { !($0.spec.kind == .number && $0.spec.key.hasPrefix("refresh_") && !$0.spec.unit.isEmpty) }
+            let conn = fieldsForCurrentPage().filter { !isScheduleField($0) }
             let exportKeys: Set<String> = ["gcp_project_id", "gcp_billing_table", "gcp_initial_credits", "gcp_currency"]
             p.sectionHeader("BIGQUERY EXPORT")
-            fieldListCard(conn.filter { exportKeys.contains($0.spec.key) }, autoOpen: false)
+            fieldListCard(conn.filter { exportKeys.contains($0.spec.key) })
             p.sectionHeader("AUTHENTICATION")
-            fieldListCard(conn.filter { !exportKeys.contains($0.spec.key) }, autoOpen: false)
+            fieldListCard(conn.filter { !exportKeys.contains($0.spec.key) })
             Text("Falls back to Application Default Credentials (gcloud auth) when empty.").font(GaugeFont.sans(11)).foregroundColor(p.faint).padding(.horizontal, 2)
         } else {
-            let conn = fieldsForCurrentPage().filter { !($0.spec.kind == .number && $0.spec.key.hasPrefix("refresh_") && !$0.spec.unit.isEmpty) }
+            let conn = fieldsForCurrentPage().filter { !isScheduleField($0) }
             if !conn.isEmpty {
                 p.sectionHeader("CREDENTIALS")
-                fieldListCard(conn, autoOpen: false)
+                fieldListCard(conn)
             }
         }
     }
@@ -443,21 +443,19 @@ struct SourceDetailView: View {
         }
     }
 
-    private func fieldListCard(_ fields: [SettingFieldState], autoOpen: Bool) -> some View {
+    private func isScheduleField(_ f: SettingFieldState) -> Bool {
+        f.spec.kind == .number && f.spec.key.hasPrefix("refresh_") && !f.spec.unit.isEmpty
+    }
+    private func fieldListCard(_ fields: [SettingFieldState]) -> some View {
         p.listCard(fields) { _, f in
             switch f.spec.kind {
-            case .switch: switchRow(f)
-            case .secret: secretRow(f, autoOpen: autoOpen)
+            case .secret: secretRow(f)
             default: textOrNumberRow(f)
             }
         }
     }
-    private func switchRow(_ f: SettingFieldState) -> some View {
-        let onVal = f.spec.options.first ?? "chrome", offVal = f.spec.options.dropFirst().first ?? "off"
-        return p.switchRow(f.spec.label, f.spec.help, isOn: Binding(get: { f.value == onVal }, set: { on in runAction { try await appState.saveSetting(key: f.spec.key, value: on ? onVal : offVal) } }))
-    }
     @ViewBuilder
-    private func secretRow(_ f: SettingFieldState, autoOpen: Bool) -> some View {
+    private func secretRow(_ f: SettingFieldState) -> some View {
         if confirmActionKey == "clear:\(f.spec.key)" {
             p.confirmBar("Remove saved \(f.spec.label)?", "Remove", onCancel: { confirmActionKey = nil }) { runAction(toast: "Removed") { try await appState.deleteSetting(key: f.spec.key) } }
         } else {
@@ -466,7 +464,7 @@ struct SourceDetailView: View {
                 SecretEditorBlock(
                     configured: f.configured, maskedValue: f.value, emptyLabel: f.spec.optional ? "Not set" : "Required",
                     setLabel: "Set…", placeholder: f.spec.placeholder, secure: true, multiline: f.spec.multiline,
-                    showCancel: !(autoOpen && !f.configured), isEditing: editingSecretKey == f.spec.key || (autoOpen && !f.configured), draft: $secretDraft,
+                    isEditing: editingSecretKey == f.spec.key, draft: $secretDraft,
                     onEdit: { on in
                         secretDraft = ""
                         editingSecretKey = on ? f.spec.key : nil
@@ -510,8 +508,7 @@ struct SourceDetailView: View {
         .bentoRowPad()
     }
     private func fieldsForCurrentPage() -> [SettingFieldState] {
-        guard let sec = section else { return [] }
-        return sec.fields.filter { $0.spec.key != AppIconChoice.settingKey }
+        section?.fields ?? []
     }
     private func draftBinding(for f: SettingFieldState) -> Binding<String> {
         Binding(get: { fieldDrafts[f.spec.key] ?? (f.configured ? f.value : "") }, set: { fieldDrafts[f.spec.key] = $0 })
